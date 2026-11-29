@@ -23,9 +23,42 @@ The first request creates a local Postgres (PGlite) database in `./.data/pglite`
 | `pnpm dev` | Dev server on port 3142 (webpack) |
 | `pnpm build` / `pnpm start` | Production build and server |
 | `pnpm typecheck` / `pnpm lint` / `pnpm test` | Quality gates (CI runs all of them plus the build) |
-| `pnpm db:seed` | Seed an empty database; `pnpm db:seed --reset` wipes and reseeds the demo gym |
+| `pnpm db:migrate` | Apply the committed migrations in `drizzle/` to `DATABASE_URL` |
+| `pnpm db:seed` | Seed an empty database (safe to run twice); `pnpm db:seed --reset` wipes and reseeds the demo gym |
 | `pnpm db:generate` | Generate a SQL migration after changing `src/server/db/schema.ts` |
 | `pnpm exec astryx doctor --built .` | Check Astryx design-system usage |
+
+## Deploy (Cloudflare Workers)
+
+The app runs on Cloudflare Workers through [OpenNext](https://opennext.js.org/cloudflare) at `https://repvault.craftlayer.store`. Config lives in `wrangler.jsonc` and `open-next.config.ts` (no caches: every page is dynamic).
+
+| Command | What it does |
+|---|---|
+| `pnpm cf:build` | Build the Worker into `.open-next/` |
+| `pnpm cf:preview` | Build and run it locally in workerd |
+| `pnpm cf:deploy` | Build and deploy |
+| `pnpm cf-typegen` | Regenerate `cloudflare-env.d.ts` after changing `wrangler.jsonc` |
+
+**Bindings**
+
+| Binding | Type | Notes |
+|---|---|---|
+| `ASSETS` | Static assets | `.open-next/assets` |
+| `WORKER_SELF_REFERENCE` | Service | Points at the `repvault` Worker itself (OpenNext) |
+| `HYPERDRIVE` | Hyperdrive | Postgres (Neon). Replace `REPLACE_WITH_HYPERDRIVE_ID` in `wrangler.jsonc` with the real config ID |
+
+RepVault stores no uploads, so there is no R2 binding.
+
+**Vars:** `APP_URL=https://repvault.craftlayer.store`. Optional: `DEMO_MODE` (default `on`, which shows staff OTPs on screen; `off` also makes a missing `SESSION_SECRET` a hard error).
+
+**Secrets** (`wrangler secret put <NAME>`): `SESSION_SECRET` (32+ random characters, signs the staff session cookie; without it the app falls back to an insecure dev secret).
+
+**Database:** on Workers each request opens its own `pg` pool over `HYPERDRIVE.connectionString`; PGlite is replaced by a stub in the Worker build and is not bundled. Migrations and seeding do not run on Workers. Before the first deploy run, against the Neon database:
+
+```bash
+DATABASE_URL=postgres://... pnpm db:migrate
+DATABASE_URL=postgres://... pnpm db:seed
+```
 
 ## Demo walkthrough
 

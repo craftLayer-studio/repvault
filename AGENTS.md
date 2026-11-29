@@ -78,7 +78,7 @@ Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Po
 
 ### Commands
 
-`pnpm dev` (port 3142), `pnpm typecheck && pnpm lint && pnpm test && pnpm build` before every push, `pnpm exec astryx doctor --built .`, `pnpm db:generate` after schema changes, `pnpm db:seed [--reset]`.
+`pnpm dev` (port 3142), `pnpm typecheck && pnpm lint && pnpm test && pnpm build` before every push, `pnpm exec astryx doctor --built .`, `pnpm db:generate` after schema changes, `pnpm db:migrate` (to `DATABASE_URL`), `pnpm db:seed [--reset]`, `pnpm cf:build` (Cloudflare Workers via OpenNext; see README "Deploy"). PGlite lives only in `src/server/db/pglite.ts`, which the Workers build swaps for `pglite-stub.ts`.
 
 ### Rules
 
