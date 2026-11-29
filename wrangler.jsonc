@@ -9,7 +9,7 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "REPLACE_WITH_HYPERDRIVE_ID",
+      "id": "0f833bf0f9254b4a9d23392c452b7af6",
       "localConnectionString": "postgres://postgres:postgres@localhost:5432/repvault"
     }
   ],
