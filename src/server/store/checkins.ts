@@ -1,10 +1,10 @@
 import { and, desc, eq, gte, inArray, isNull } from "drizzle-orm";
-import { attendanceDays, DAY_MS, dues, HOUR_MS, isTrialValid, startOfDayIST, type AttendanceDay, type MembershipStatus } from "@/domain";
+import { attendanceDays, DAY_MS, daysToExpiry, dues, HOUR_MS, isTrialValid, membershipStatus, startOfDayIST, type AttendanceDay, type MembershipStatus } from "@/domain";
 import type { Db } from "../db/client";
 import { checkIns, customers, trialPasses } from "../db/schema";
 import { customerByAccessToken, customerById, customerByPhone, type Customer } from "./customers";
 import { newId } from "./ids";
-import { currentMembership, memberLink, summarize } from "./memberships";
+import { currentMembership, latestMembership, memberLink, summarize, toPeriod } from "./memberships";
 import { orgByCheckinToken, orgById, type Org } from "./org";
 
 /** A second scan within this window does not create another check-in. */
@@ -51,11 +51,14 @@ async function checkIn(db: Db, org: Org, customer: Customer, method: "self_qr" |
   if (!m || !s || s.status === "expired" || s.status === "upcoming") {
     return { result: "expired", firstName, planName: m?.planName ?? null, endAt: s?.endAt ?? null, memberUrl: memberLink(customer), accessToken: customer.accessToken };
   }
+  // Renewed early: the member is covered until the renewal ends, as on their member page.
+  const latest = await latestMembership(db, org.id, customer.id);
+  const covered = latest && latest.id !== m.id ? { ...toPeriod(m), endAt: latest.endAt.getTime() } : null;
   const base = {
     kind: "member" as const,
     firstName,
-    status: s.status,
-    daysToExpiry: s.daysToExpiry,
+    status: covered ? membershipStatus(covered, nowMs) : s.status,
+    daysToExpiry: covered ? daysToExpiry(covered, nowMs) : s.daysToExpiry,
     planName: m.planName,
     duesPaise: dues(m.totalPaise, m.paidPaise),
     memberUrl: memberLink(customer),

@@ -145,6 +145,9 @@ describe("memberships, payments and dues", () => {
     const after = (await listMembers(db, orgId, NOW)).find((x) => x.id === m.id)!;
     expect(after.membership!.status).toBe("active");
     expect(after.membership!.daysToExpiry).toBe(33);
+    // The entrance check-in screen agrees with the member page.
+    const scan = await selfCheckIn(db, { checkinToken: org.checkinToken, phone: m.phone }, NOW);
+    expect(scan).toMatchObject({ kind: "member", status: "active", daysToExpiry: 33 });
   });
 
   it("renews from the member page via simulated UPI payment", async () => {
@@ -330,5 +333,8 @@ describe("member page after early renewal", () => {
     expect(after.membership!.status).toBe("active");
     expect(after.renewsTo).not.toBeNull();
     expect(after.membership!.daysToExpiry).toBe(33);
+    // The entrance check-in screen agrees with the member page.
+    const scan = await selfCheckIn(db, { checkinToken: org.checkinToken, phone: m.phone }, NOW);
+    expect(scan).toMatchObject({ kind: "member", status: "active", daysToExpiry: 33 });
   });
 });
