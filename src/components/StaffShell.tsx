@@ -8,10 +8,8 @@ import { TopNav, TopNavHeading, TopNavItem } from "@astryxdesign/core/TopNav";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Center } from "@astryxdesign/core/Center";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { Icon } from "@astryxdesign/core/Icon";
-import { BoltIcon } from "@heroicons/react/24/solid";
+import { VStack } from "@astryxdesign/core/Stack";
+import { Wordmark } from "./Wordmark";
 import { post } from "@/lib/client";
 
 export type Role = "owner" | "desk" | "trainer";
@@ -47,12 +45,12 @@ export function StaffShell({
       height="auto"
       topNav={
         <TopNav
-          label="RepVault staff"
+          label={`RepVault staff, ${gym}`}
           heading={
             <TopNavHeading
-              logo={<Icon icon={BoltIcon} size="md" color="accent" />}
+              logo={<Wordmark label="" href={null} />}
               heading="RepVault"
-              subheading={gym}
+              subheading={`${ROLE_LABEL[staff.role]}: ${staff.name}`}
               headingHref={NAV.find((n) => n.roles.includes(staff.role))?.href ?? "/"}
               headerEndContent={isDemo ? <Badge label="Demo" variant="warning" /> : undefined}
             />
@@ -65,24 +63,16 @@ export function StaffShell({
             </>
           }
           endContent={
-            <HStack gap={3} vAlign="center">
-              <VStack gap={0}>
-                <Text type="label">{staff.name}</Text>
-                <Text type="supporting" color="secondary">
-                  {ROLE_LABEL[staff.role]}
-                </Text>
-              </VStack>
-              <Button
-                label="Sign out"
-                variant="ghost"
-                size="sm"
-                clickAction={async () => {
-                  await post("/api/auth/logout");
-                  router.push("/login");
-                  router.refresh();
-                }}
-              />
-            </HStack>
+            <Button
+              label="Sign out"
+              variant="ghost"
+              size="sm"
+              clickAction={async () => {
+                await post("/api/auth/logout");
+                router.push("/login");
+                router.refresh();
+              }}
+            />
           }
         />
       }>

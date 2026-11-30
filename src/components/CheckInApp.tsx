@@ -9,19 +9,21 @@ import { Button } from "@astryxdesign/core/Button";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Card } from "@astryxdesign/core/Card";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { formatDateIST, formatINR, type MembershipStatus } from "@/domain";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { formatDateIST, formatINR, formatPhone, type AttendanceDay, type MembershipStatus } from "@/domain";
+import { PunchCard } from "./PunchCard";
 import { post } from "@/lib/client";
 import { PublicFrame } from "./PublicFrame";
 
 type Result =
-  | { result: "checked_in" | "already"; kind: "member"; firstName: string; status: MembershipStatus; daysToExpiry: number; planName: string; duesPaise: number; memberUrl: string }
-  | { result: "checked_in" | "already"; kind: "trial"; firstName: string; trialCode: string }
+  | { result: "checked_in" | "already"; kind: "member"; firstName: string; status: MembershipStatus; daysToExpiry: number; planName: string; duesPaise: number; memberUrl: string; card: AttendanceDay[] }
+  | { result: "checked_in" | "already"; kind: "trial"; firstName: string; trialCode: string; card: AttendanceDay[] }
   | { result: "expired"; firstName: string; planName: string | null; endAt: number | null; memberUrl: string }
   | { result: "not_found" };
 
 const path = (url: string) => new URL(url).pathname;
 
-export function CheckInApp(props: { gym: string; isDemo: boolean; token: string; trialPath: string; rememberedName: string | null }) {
+export function CheckInApp(props: { gym: string; isDemo: boolean; token: string; trialPath: string; rememberedName: string | null; demoPhones: { label: string; phone: string }[] }) {
   const [phone, setPhone] = useState("");
   const [remembered, setRemembered] = useState(props.rememberedName);
   const [result, setResult] = useState<Result | null>(null);
@@ -64,6 +66,20 @@ export function CheckInApp(props: { gym: string; isDemo: boolean; token: string;
           <Text type="supporting" color="secondary">
             This phone will remember you for one-tap check-in next time.
           </Text>
+          {props.demoPhones.length > 0 && (
+            <Card padding={3} variant="muted">
+              <List density="compact" edge="flush" header={<Text type="label">Demo: tap a member to fill their number</Text>}>
+                {props.demoPhones.map((d) => (
+                  <ListItem
+                    key={d.phone}
+                    label={d.label}
+                    description={<Text type="supporting" color="secondary" hasTabularNumbers>{formatPhone(d.phone)}</Text>}
+                    endContent={<Button label="Use" size="sm" onClick={() => setPhone(formatPhone(d.phone))} />}
+                  />
+                ))}
+              </List>
+            </Card>
+          )}
         </VStack>
       )}
       <Button label="New here? Get a free trial pass" variant="secondary" href={props.trialPath} />
@@ -92,13 +108,30 @@ function ResultView({ r, trialPath }: { r: Result; trialPath: string }) {
       </VStack>
     );
   }
-  const title = r.result === "already" ? `You're already checked in, ${r.firstName}` : `Welcome, ${r.firstName}! You're checked in.`;
+  const stamp = (
+    <Card padding={5}>
+      <VStack gap={4}>
+        <VStack gap={1}>
+          <Heading level={1} type="display-2">
+            {r.result === "already" ? "Already in" : "Checked in"}
+          </Heading>
+          <Text type="large">{r.result === "already" ? `You scanned in earlier today, ${r.firstName}. Have a good session.` : `Welcome, ${r.firstName}. Today is stamped.`}</Text>
+        </VStack>
+        {r.card.length > 0 && <PunchCard days={r.card} maxWidth={260} />}
+      </VStack>
+    </Card>
+  );
   if (r.kind === "trial") {
-    return <Banner status="success" title={title} description={`Free trial pass ${r.trialCode}. Enjoy your session and say hi at the desk.`} />;
+    return (
+      <VStack gap={3}>
+        {stamp}
+        <Banner status="success" title={`Free trial pass ${r.trialCode}`} description="Enjoy your session and say hi at the desk." />
+      </VStack>
+    );
   }
   return (
     <VStack gap={3}>
-      <Banner status="success" title={title} />
+      {stamp}
       <Card>
         <MetadataList>
           <MetadataListItem label="Plan">{r.planName}</MetadataListItem>

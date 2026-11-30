@@ -14,9 +14,9 @@ export default async function LoginPage() {
   if (s) redirect(HOME_FOR_ROLE[s.role]);
   const demoStaff = isDemoMode()
     ? [
-        { label: `Owner: ${DEMO.owner.name}`, phone: DEMO.owner.phone },
-        { label: `Front desk: ${DEMO.desk.name}`, phone: DEMO.desk.phone },
-        { label: `Trainer: ${DEMO.trainers[0].name}`, phone: DEMO.trainers[0].phone },
+        { role: "Owner", name: DEMO.owner.name, phone: DEMO.owner.phone },
+        { role: "Front desk", name: DEMO.desk.name, phone: DEMO.desk.phone },
+        { role: "Trainer", name: DEMO.trainers[0].name, phone: DEMO.trainers[0].phone },
       ]
     : [];
   return <LoginForm demoStaff={demoStaff} />;

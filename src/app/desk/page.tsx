@@ -12,7 +12,10 @@ import { listLeads, listMembers } from "@/server/store/roster";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Front desk" };
 
-export default async function DeskPage() {
+const TABS = ["live", "members", "leads", "new"] as const;
+
+export default async function DeskPage({ searchParams }: PageProps<"/desk">) {
+  const tab = (await searchParams).tab;
   const s = await requirePageStaff(["owner", "desk"]);
   const db = await getDb();
   const [org, visits, members, leads, plans] = await Promise.all([orgById(db, s.orgId), todayAttendance(db, s.orgId), listMembers(db, s.orgId), listLeads(db, s.orgId), listPlans(db, s.orgId)]);
@@ -20,6 +23,7 @@ export default async function DeskPage() {
     <StaffShell active="/desk" staff={s} gym={org.name} isDemo={org.isDemo}>
       <DeskApp
         gym={org.name}
+        initialTab={typeof tab === "string" && (TABS as readonly string[]).includes(tab) ? tab : "live"}
         visits={visits}
         members={members.map((m) => ({ id: m.id, name: m.name, phone: m.phone, lastVisitAt: m.lastVisitAt, membership: m.membership }))}
         leads={leads}

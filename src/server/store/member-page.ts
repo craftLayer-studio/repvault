@@ -1,5 +1,5 @@
 import { and, asc, eq, gte } from "drizzle-orm";
-import { addGst, daysToExpiry, membershipStatus, startOfDayIST, type ConsentPurpose } from "@/domain";
+import { addGst, attendanceDays, daysToExpiry, membershipStatus, startOfDayIST, type ConsentPurpose } from "@/domain";
 import type { Db } from "../db/client";
 import { checkIns, customers, ptSessions, staff } from "../db/schema";
 import { consentState, customerByAccessToken, recordConsent } from "./customers";
@@ -44,6 +44,7 @@ export async function memberPage(db: Db, accessToken: string, nowMs = Date.now()
     duesUpi,
     plans,
     visitsLast30: visits.length,
+    attendance: attendanceDays(visits.map((v) => v.at.getTime()), nowMs, 28),
     pt: pt.map((p) => ({ ...p, startsAt: p.startsAt.getTime() })),
     trainers: c.kind === "member" ? (await listTrainers(db, org.id)).map((t) => ({ id: t.id, name: t.name, ptRatePaise: t.ptRatePaise })) : [],
     consent: await consentState(db, org.id, c.id),

@@ -12,6 +12,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Card } from "@astryxdesign/core/Card";
 import { Grid } from "@astryxdesign/core/Grid";
 import { Table } from "@astryxdesign/core/Table";
+import { List, ListItem } from "@astryxdesign/core/List";
 import { TabList, Tab } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -62,9 +63,9 @@ const METHOD = { self_qr: "Entrance QR", desk: "Desk", trial: "Trial pass" } as 
 
 type Panel = { kind: "sell"; id: string; name: string; renew: boolean } | { kind: "pay"; id: string; name: string; dues: number } | { kind: "freeze"; id: string; name: string } | null;
 
-export function DeskApp({ gym, visits, members, leads, plans }: { gym: string; visits: DeskVisit[]; members: DeskMember[]; leads: DeskLead[]; plans: PlanOption[] }) {
+export function DeskApp({ gym, initialTab = "live", visits, members, leads, plans }: { gym: string; initialTab?: string; visits: DeskVisit[]; members: DeskMember[]; leads: DeskLead[]; plans: PlanOption[] }) {
   const router = useRouter();
-  const [tab, setTab] = useState("live");
+  const [tab, setTab] = useState(initialTab);
   const { notice, run } = useAction();
   const [panel, setPanel] = useState<Panel>(null);
 
@@ -134,31 +135,42 @@ export function DeskApp({ gym, visits, members, leads, plans }: { gym: string; v
       )}
       {tab === "members" && <MembersTab members={members} onCheckIn={checkIn} setPanel={setPanel} />}
       {tab === "leads" && (
-        <Table
-          data={leads}
-          idKey="id"
-          emptyState={<EmptyState title="No walk-in leads yet" description="Leads appear when someone claims a trial on the walk-in QR." isCompact />}
-          columns={[
-            { key: "name", header: "Lead", renderCell: (l) => <VStack gap={0}><Text type="label">{l.name}</Text><Text type="supporting" color="secondary">{formatPhone(l.phone)}</Text></VStack> },
-            { key: "goal", header: "Goal", renderCell: (l) => l.goal ?? "—" },
-            { key: "stage", header: "Stage", renderCell: (l) => <Badge {...STAGE[l.stage]} /> },
-            { key: "trialCode", header: "Trial", renderCell: (l) => <VStack gap={0}><Text>{l.trialCode ?? "—"}</Text><Text type="supporting" color="secondary">{l.trialUntil ? `${formatDateIST(l.trialUntil - 1)}${l.trialUsed ? " · used" : ""}` : ""}</Text></VStack> },
-            { key: "consent", header: "WhatsApp opt-in", renderCell: (l) => <Text type="supporting">{[l.consent.service && "Updates", l.consent.marketing && "Offers"].filter(Boolean).join(", ") || "None"}</Text> },
-            {
-              key: "id",
-              header: "Actions",
-              renderCell: (l) =>
-                l.stage === "converted" ? null : (
-                  <HStack gap={1} wrap="wrap">
-                    <Button label="Sell plan" size="sm" variant="primary" onClick={() => setPanel({ kind: "sell", id: l.id, name: l.name, renew: false })} />
-                    <Button label="WhatsApp" size="sm" href={waMeLink(l.phone, `Hi ${l.name.split(" ")[0]}, this is ${gym}. How was your trial?`)} target="_blank" rel="noopener noreferrer" />
-                    {l.stage !== "contacted" && l.stage !== "lost" && <Button label="Contacted" size="sm" variant="ghost" clickAction={() => run(() => post(`/api/staff/leads/${l.id}`, { stage: "contacted" }), `${l.name} marked contacted`).then(() => undefined)} />}
-                    {l.stage !== "lost" && <Button label="Lost" size="sm" variant="ghost" clickAction={() => run(() => post(`/api/staff/leads/${l.id}`, { stage: "lost" }), `${l.name} marked lost`).then(() => undefined)} />}
-                  </HStack>
-                ),
-            },
-          ]}
-        />
+        leads.length === 0 ? (
+          <EmptyState title="No walk-in leads yet" description="Leads appear when someone claims a trial on the walk-in QR." isCompact />
+        ) : (
+          <List hasDividers density="compact" edge="flush">
+            {leads.map((l) => (
+              <ListItem
+                key={l.id}
+                label={l.name}
+                description={
+                  <Grid columns={{ minWidth: 220, max: 2, repeat: "fit" }} gap={2} align="center">
+                    <VStack gap={1}>
+                      <HStack gap={2} vAlign="center" wrap="wrap">
+                        <Badge {...STAGE[l.stage]} />
+                        <Text type="supporting" color="secondary" hasTabularNumbers>{formatPhone(l.phone)}</Text>
+                      </HStack>
+                      <Text type="supporting" color="secondary">
+                        {l.goal ?? "No goal given"} · trial {l.trialCode ?? "none"}{l.trialUntil ? ` for ${formatDateIST(l.trialUntil - 1)}${l.trialUsed ? ", used" : ""}` : ""}
+                      </Text>
+                      <Text type="supporting" color="secondary">
+                        WhatsApp opt-in: {[l.consent.service && "updates", l.consent.marketing && "offers"].filter(Boolean).join(", ") || "none"}
+                      </Text>
+                    </VStack>
+                    {l.stage !== "converted" && (
+                      <HStack gap={1} wrap="wrap">
+                        <Button label="Sell plan" size="sm" variant="primary" onClick={() => setPanel({ kind: "sell", id: l.id, name: l.name, renew: false })} />
+                        <Button label="WhatsApp" size="sm" href={waMeLink(l.phone, `Hi ${l.name.split(" ")[0]}, this is ${gym}. How was your trial?`)} target="_blank" rel="noopener noreferrer" />
+                        {l.stage !== "contacted" && l.stage !== "lost" && <Button label="Contacted" size="sm" variant="ghost" clickAction={() => run(() => post(`/api/staff/leads/${l.id}`, { stage: "contacted" }), `${l.name} marked contacted`).then(() => undefined)} />}
+                        {l.stage !== "lost" && <Button label="Lost" size="sm" variant="ghost" clickAction={() => run(() => post(`/api/staff/leads/${l.id}`, { stage: "lost" }), `${l.name} marked lost`).then(() => undefined)} />}
+                      </HStack>
+                    )}
+                  </Grid>
+                }
+              />
+            ))}
+          </List>
+        )
       )}
       {tab === "new" && <NewMemberForm plans={plans} onDone={() => setTab("members")} run={run} />}
     </VStack>
@@ -193,33 +205,38 @@ function MembersTab({ members, onCheckIn, setPanel }: { members: DeskMember[]; o
           <SegmentedControlItem value="dues" label="Dues" />
         </SegmentedControl>
       </HStack>
-      <Table
-        data={rows}
-        idKey="id"
-        density="compact"
-        hasHover
-        emptyState={<EmptyState title="No members match" isCompact />}
-        columns={[
-          { key: "name", header: "Member", renderCell: (m) => <VStack gap={0}><Text type="label">{m.name}</Text><Text type="supporting" color="secondary">{formatPhone(m.phone)}</Text></VStack> },
-          { key: "membership", header: "Plan", renderCell: (m) => m.membership?.planName ?? "—" },
-          { key: "id", header: "Status", renderCell: (m) => (m.membership ? <Badge {...STATUS_BADGE[m.membership.status]} /> : <Badge label="No plan" />) },
-          { key: "phone", header: "Valid till", renderCell: (m) => (m.membership ? `${formatDateIST(m.membership.endAt)}${m.membership.status !== "expired" ? ` (${m.membership.daysToExpiry}d)` : ""}` : "—") },
-          { key: "lastVisitAt", header: "Last visit", renderCell: (m) => (m.lastVisitAt ? formatDateIST(m.lastVisitAt) : "Never") },
-          { key: "dues", header: "Dues", renderCell: (m) => ((m.membership?.duesPaise ?? 0) > 0 ? <Text color="accent">{formatINR(m.membership!.duesPaise)}</Text> : "—") },
-          {
-            key: "actions",
-            header: "Actions",
-            renderCell: (m) => (
-              <HStack gap={1} wrap="wrap">
-                <Button label="Check in" size="sm" variant="primary" clickAction={async () => void (await onCheckIn(m))} isDisabled={m.membership?.status === "expired"} />
-                <Button label={m.membership ? "Renew" : "Sell plan"} size="sm" onClick={() => setPanel({ kind: "sell", id: m.id, name: m.name, renew: !!m.membership })} />
-                {m.membership && m.membership.duesPaise > 0 && <Button label="Take payment" size="sm" onClick={() => setPanel({ kind: "pay", id: m.membership!.id, name: m.name, dues: m.membership!.duesPaise })} />}
-                {m.membership && (m.membership.status === "active" || m.membership.status === "expiring") && <Button label="Freeze" size="sm" variant="ghost" onClick={() => setPanel({ kind: "freeze", id: m.membership!.id, name: m.name })} />}
-              </HStack>
-            ),
-          },
-        ]}
-      />
+      {rows.length === 0 ? (
+        <EmptyState title="No members match" description="Clear the search or pick another filter." isCompact />
+      ) : (
+        <List hasDividers density="compact" edge="flush">
+          {rows.map((m) => (
+            <ListItem
+              key={m.id}
+              label={m.name}
+              description={
+                <Grid columns={{ minWidth: 220, max: 2, repeat: "fit" }} gap={2} align="center">
+                  <VStack gap={1}>
+                    <HStack gap={2} vAlign="center" wrap="wrap">
+                      {m.membership ? <Badge {...STATUS_BADGE[m.membership.status]} /> : <Badge label="No plan" />}
+                      <Text type="supporting" color="secondary" hasTabularNumbers>{formatPhone(m.phone)}</Text>
+                    </HStack>
+                    <Text type="supporting" color="secondary">
+                      {m.membership ? `${m.membership.planName} · ${m.membership.status === "expired" ? "ended" : "till"} ${formatDateIST(m.membership.endAt)}${m.membership.status !== "expired" ? ` (${m.membership.daysToExpiry}d)` : ""}` : "No membership"} · last visit {m.lastVisitAt ? formatDateIST(m.lastVisitAt) : "never"}
+                    </Text>
+                    {(m.membership?.duesPaise ?? 0) > 0 && <Text type="supporting" color="accent" weight="semibold">{formatINR(m.membership!.duesPaise)} due</Text>}
+                  </VStack>
+                  <HStack gap={1} wrap="wrap">
+                    <Button label="Check in" size="sm" variant="primary" clickAction={async () => void (await onCheckIn(m))} isDisabled={m.membership?.status === "expired"} />
+                    <Button label={m.membership ? "Renew" : "Sell plan"} size="sm" onClick={() => setPanel({ kind: "sell", id: m.id, name: m.name, renew: !!m.membership })} />
+                    {m.membership && m.membership.duesPaise > 0 && <Button label="Take payment" size="sm" onClick={() => setPanel({ kind: "pay", id: m.membership!.id, name: m.name, dues: m.membership!.duesPaise })} />}
+                    {m.membership && (m.membership.status === "active" || m.membership.status === "expiring") && <Button label="Freeze" size="sm" variant="ghost" onClick={() => setPanel({ kind: "freeze", id: m.membership!.id, name: m.name })} />}
+                  </HStack>
+                </Grid>
+              }
+            />
+          ))}
+        </List>
+      )}
     </VStack>
   );
 }

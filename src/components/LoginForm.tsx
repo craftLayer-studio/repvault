@@ -13,12 +13,12 @@ import { Button } from "@astryxdesign/core/Button";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Divider } from "@astryxdesign/core/Divider";
 import { Link } from "@astryxdesign/core/Link";
-import { Icon } from "@astryxdesign/core/Icon";
-import { BoltIcon } from "@heroicons/react/24/solid";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { Wordmark } from "./Wordmark";
 import { formatPhone } from "@/domain";
 import { post } from "@/lib/client";
 
-export function LoginForm({ demoStaff }: { demoStaff: { label: string; phone: string }[] }) {
+export function LoginForm({ demoStaff }: { demoStaff: { role: string; name: string; phone: string }[] }) {
   const router = useRouter();
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
@@ -31,6 +31,8 @@ export function LoginForm({ demoStaff }: { demoStaff: { label: string; phone: st
     try {
       const r = await post<{ demoOtp?: string }>("/api/auth/otp", { phone: p });
       setDemoOtp(r.demoOtp ?? null);
+      // Demo: fill the code in, so trying the app is one more tap, not a copy-and-paste.
+      setCode(r.demoOtp ?? "");
       setStep("code");
     } catch (e) {
       setError((e as Error).message);
@@ -49,15 +51,10 @@ export function LoginForm({ demoStaff }: { demoStaff: { label: string; phone: st
   }
 
   return (
-    <Center role="main" axis="both" padding={6}>
+    <Center role="main" axis="both" padding={4}>
       <VStack gap={4} hAlign="center" width="100%" maxWidth={420}>
-        <VStack gap={2} hAlign="center">
-          <Icon icon={BoltIcon} size="lg" color="accent" />
-          <Text type="body" weight="bold" size="lg">
-            RepVault
-          </Text>
-        </VStack>
-        <Card padding={8} width="100%">
+        <Wordmark size="xl" />
+        <Card padding={6} width="100%">
           <VStack gap={4} hAlign="stretch">
             <VStack gap={1} hAlign="center">
               <Heading level={2} accessibilityLevel={1}>
@@ -76,7 +73,7 @@ export function LoginForm({ demoStaff }: { demoStaff: { label: string; phone: st
             ) : (
               <>
                 {demoOtp ? (
-                  <Banner status="warning" title={`Demo code: ${demoOtp}`} description="Shown on screen because this is the demo. A live gym would get it by SMS." />
+                  <Banner status="info" title={`Demo code ${demoOtp}, filled in for you`} description="Shown on screen because this is the demo. A real gym's staff get it by SMS." />
                 ) : (
                   <Banner status="info" title="If this number belongs to staff, a code has been sent." />
                 )}
@@ -87,26 +84,32 @@ export function LoginForm({ demoStaff }: { demoStaff: { label: string; phone: st
             )}
             {demoStaff.length > 0 && step === "phone" && (
               <>
-                <Divider label="Demo staff" />
-                <VStack gap={2} hAlign="stretch">
+                <Divider label="Demo staff: tap one" />
+                <List hasDividers edge="flush">
                   {demoStaff.map((s) => (
-                    <Button
+                    <ListItem
                       key={s.phone}
-                      label={`${s.label} · ${formatPhone(s.phone)}`}
-                      variant="secondary"
-                      clickAction={async () => {
-                        setPhone(s.phone);
-                        await sendCode(s.phone);
-                      }}
+                      label={`${s.role}: ${s.name}`}
+                      description={<Text type="supporting" color="secondary" hasTabularNumbers>{formatPhone(s.phone)}</Text>}
+                      endContent={
+                        <Button
+                          label="Use"
+                          size="sm"
+                          clickAction={async () => {
+                            setPhone(s.phone);
+                            await sendCode(s.phone);
+                          }}
+                        />
+                      }
                     />
                   ))}
-                </VStack>
+                </List>
               </>
             )}
           </VStack>
         </Card>
         <Text type="supporting" color="secondary" justify="center">
-          <Link href="/" type="supporting">RepVault home</Link> · <Link href="/demo" type="supporting">Demo guide</Link>
+          <Link href="/" type="supporting">RepVault home</Link> · <Link href="/demo" type="supporting">Try the demo without signing in</Link>
         </Text>
       </VStack>
     </Center>

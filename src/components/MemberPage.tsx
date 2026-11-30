@@ -23,11 +23,13 @@ import {
   formatINR,
   formatTimeIST,
   istDateKey,
+  type AttendanceDay,
   type ConsentPurpose,
   type MembershipStatus,
 } from "@/domain";
 import { get, post } from "@/lib/client";
 import { PublicFrame } from "./PublicFrame";
+import { PunchCard } from "./PunchCard";
 
 export type MemberPageData = {
   gym: { name: string; city: string; isDemo: boolean; whatsapp: string };
@@ -37,6 +39,7 @@ export type MemberPageData = {
   duesUpi: string | null;
   plans: { id: string; name: string; durationDays: number; totalPaise: number; upi: string }[];
   visitsLast30: number;
+  attendance: AttendanceDay[];
   pt: { id: string; startsAt: number; status: string; trainer: string }[];
   trainers: { id: string; name: string; ptRatePaise: number }[];
   consent: Record<ConsentPurpose, boolean>;
@@ -84,9 +87,12 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
             <MetadataList>
               <MetadataListItem label={m.status === "expired" ? "Ended on" : "Valid till"}>{formatDateIST(data.renewsTo ?? m.endAt)}</MetadataListItem>
               {m.status !== "expired" && <MetadataListItem label="Days left">{String(m.daysToExpiry)}</MetadataListItem>}
-              <MetadataListItem label="Visits in 30 days">{String(data.visitsLast30)}</MetadataListItem>
               {m.duesPaise > 0 && <MetadataListItem label="Balance due">{formatINR(m.duesPaise)}</MetadataListItem>}
             </MetadataList>
+            <VStack gap={2}>
+              <Text type="label">Your last four weeks</Text>
+              <PunchCard days={data.attendance} maxWidth={240} />
+            </VStack>
             {data.renewsTo && <Text type="supporting" color="secondary">Renewed: your next plan continues from {formatDateIST(m.endAt + DAY_MS)}.</Text>}
             {m.duesPaise > 0 && data.duesUpi && (
               <HStack gap={2} wrap="wrap">
@@ -155,16 +161,25 @@ function PtBooking({ token, data, onBooked }: { token: string; data: MemberPageD
   const [day, setDay] = useState<string>(istDateKey(days[0]));
   const [slots, setSlots] = useState<number[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Until the member picks a day, skip ahead past days with no free slots (late evening, full days).
+  const [hasPickedDay, setHasPickedDay] = useState(false);
 
   useEffect(() => {
     let live = true;
     get<{ slots: number[] }>(`/api/public/member/${token}/slots?trainerId=${encodeURIComponent(trainerId)}&date=${day}`)
-      .then((r) => live && setSlots(r.slots))
+      .then((r) => {
+        if (!live) return;
+        const i = days.findIndex((d) => istDateKey(d) === day);
+        if (r.slots.length === 0 && !hasPickedDay && i >= 0 && i < days.length - 1) setDay(istDateKey(days[i + 1]));
+        else setSlots(r.slots);
+      })
       .catch((e: Error) => live && setError(e.message));
     return () => {
       live = false;
     };
-  }, [token, trainerId, day]);
+    // days is derived from today, which is fixed for the page's life.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, trainerId, day, hasPickedDay]);
 
   const trainer = data.trainers.find((t) => t.id === trainerId)!;
   const upcoming = data.pt.filter((p) => p.status === "booked");
@@ -181,7 +196,7 @@ function PtBooking({ token, data, onBooked }: { token: string; data: MemberPageD
       )}
       {error && <Banner status="error" title={error} />}
       <Selector label="Trainer" options={data.trainers.map((t) => ({ value: t.id, label: `${t.name} · ${formatINR(t.ptRatePaise)} per session` }))} value={trainerId} onChange={(v) => v && (setSlots(null), setTrainerId(v))} />
-      <Selector label="Day" options={days.map((d) => ({ value: istDateKey(d), label: d === today ? `Today, ${formatDateIST(d)}` : formatDateIST(d) }))} value={day} onChange={(v) => v && (setSlots(null), setDay(v))} />
+      <Selector label="Day" options={days.map((d) => ({ value: istDateKey(d), label: d === today ? `Today, ${formatDateIST(d)}` : formatDateIST(d) }))} value={day} onChange={(v) => v && (setSlots(null), setHasPickedDay(true), setDay(v))} />
       <HStack gap={2} wrap="wrap">
         {slots === null ? (
           <Text color="secondary">Loading slots…</Text>

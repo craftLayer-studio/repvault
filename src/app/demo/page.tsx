@@ -16,6 +16,7 @@ export default async function DemoPage() {
   return (
     <DemoHub
       gym={links.gym}
+      city={links.city}
       checkin={{ path: links.checkinPath, qr: await qrDataUri(appUrl() + links.checkinPath) }}
       trial={{ path: links.trialPath, qr: await qrDataUri(appUrl() + links.trialPath) }}
       members={links.members}
