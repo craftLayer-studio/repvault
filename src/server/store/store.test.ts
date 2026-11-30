@@ -4,9 +4,9 @@ import { addGst, DAY_MS, HOUR_MS, startOfDayIST } from "@/domain";
 import { createMemoryDb, type Db } from "../db/client";
 import { checkIns, customers, orgs, outbox, plans, staff } from "../db/schema";
 import { resetDb, seedDemo, DEMO } from "../db/seed";
-import { requestOtp, verifyOtp } from "./auth";
+import { demoStaffSession, requestOtp, verifyOtp } from "./auth";
 import { runDailyAutomations, nudgeAtRisk, listOutbox } from "./automations";
-import { deskCheckIn, selfCheckIn, todayAttendance } from "./checkins";
+import { deskCheckIn, punchCards, selfCheckIn, todayAttendance } from "./checkins";
 import { consentState } from "./customers";
 import { ownerDashboard } from "./dashboard";
 import { eraseCustomer, exportCustomer, memberPage, memberSetConsent } from "./member-page";
@@ -244,6 +244,19 @@ describe("leads", () => {
   });
 });
 
+describe("punch cards", () => {
+  it("stamps each member's check-in days for the last four weeks", async () => {
+    const [a, b] = await listMembers(db, orgId, NOW);
+    await db.delete(checkIns).where(eq(checkIns.customerId, a.id));
+    await deskCheckIn(db, orgId, a.id, NOW);
+    const cards = await punchCards(db, orgId, [a.id, b.id], NOW);
+    expect(cards.get(a.id)).toHaveLength(28);
+    expect(cards.get(a.id)!.filter((d) => d.visited)).toEqual([{ date: "2026-11-25", visited: true, isToday: true }]);
+    expect(cards.get(b.id)).toHaveLength(28);
+    expect((await punchCards(db, orgId, [], NOW)).size).toBe(0);
+  });
+});
+
 describe("staff OTP auth", () => {
   it("issues a demo OTP to staff only and verifies once", async () => {
     const r = await requestOtp(db, DEMO.owner.phone, NOW);
@@ -257,9 +270,29 @@ describe("staff OTP auth", () => {
     expect(stranger.demoOtp).toBeUndefined();
   });
 
-  it("rate-limits OTP requests", async () => {
-    for (let i = 0; i < 3; i++) await requestOtp(db, DEMO.desk.phone, NOW);
-    await expect(requestOtp(db, DEMO.desk.phone, NOW)).rejects.toThrow(/Too many/);
+  it("rate-limits OTP requests for ordinary numbers", async () => {
+    const realGym = (await db.insert(orgs).values({ ...org, id: "org_real", name: "Real Gym", isDemo: false, checkinToken: "real-c", trialToken: "real-t" }).returning())[0];
+    await db.insert(staff).values({ id: "stf_real", orgId: realGym.id, name: "Real Owner", phone: "+919811099999", role: "owner" });
+    for (let i = 0; i < 3; i++) await requestOtp(db, "+919811099999", NOW);
+    await expect(requestOtp(db, "+919811099999", NOW)).rejects.toThrow(/Too many/);
+    for (let i = 0; i < 3; i++) await requestOtp(db, "+919000000000", NOW);
+    await expect(requestOtp(db, "+919000000000", NOW)).rejects.toThrow(/Too many/);
+  });
+
+  it("keeps the shared demo staff phones usable by many visitors at once", async () => {
+    const codes: string[] = [];
+    for (let i = 0; i < 6; i++) codes.push((await requestOtp(db, DEMO.desk.phone, NOW + i * 1000)).demoOtp!);
+    expect(codes.every((c) => /^\d{6}$/.test(c))).toBe(true);
+    // The first visitor's code still works after five other visitors asked for one.
+    const s = await verifyOtp(db, DEMO.desk.phone, codes[0], NOW + 10_000);
+    expect(s.role).toBe("desk");
+    expect((await verifyOtp(db, DEMO.desk.phone, codes[5], NOW + 10_000)).role).toBe("desk");
+  });
+
+  it("signs straight into the demo gym by role", async () => {
+    const owner = await demoStaffSession(db, "owner");
+    expect(owner).toMatchObject({ role: "owner", orgId });
+    expect((await demoStaffSession(db, "trainer")).role).toBe("trainer");
   });
 });
 

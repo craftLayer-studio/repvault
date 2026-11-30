@@ -1,5 +1,5 @@
-import { and, desc, eq, gte, isNull } from "drizzle-orm";
-import { dues, HOUR_MS, isTrialValid, startOfDayIST, type MembershipStatus } from "@/domain";
+import { and, desc, eq, gte, inArray, isNull } from "drizzle-orm";
+import { attendanceDays, DAY_MS, dues, HOUR_MS, isTrialValid, startOfDayIST, type AttendanceDay, type MembershipStatus } from "@/domain";
 import type { Db } from "../db/client";
 import { checkIns, customers, trialPasses } from "../db/schema";
 import { customerByAccessToken, customerById, customerByPhone, type Customer } from "./customers";
@@ -101,4 +101,19 @@ export async function todayAttendance(db: Db, orgId: string, nowMs = Date.now())
     .where(and(eq(checkIns.orgId, orgId), gte(checkIns.at, new Date(startOfDayIST(nowMs)))))
     .orderBy(desc(checkIns.at));
   return rows.map((r) => ({ ...r, at: r.at.getTime() }));
+}
+
+/** Punch cards (last `days` IST days) for several customers of one org, keyed by customer id. */
+export async function punchCards(db: Db, orgId: string, customerIds: readonly string[], nowMs = Date.now(), days = 28): Promise<Map<string, AttendanceDay[]>> {
+  const out = new Map<string, AttendanceDay[]>();
+  if (customerIds.length === 0) return out;
+  const since = new Date(startOfDayIST(nowMs) - (days - 1) * DAY_MS);
+  const rows = await db
+    .select({ customerId: checkIns.customerId, at: checkIns.at })
+    .from(checkIns)
+    .where(and(eq(checkIns.orgId, orgId), inArray(checkIns.customerId, [...customerIds]), gte(checkIns.at, since)));
+  const times = new Map<string, number[]>();
+  for (const r of rows) times.set(r.customerId, [...(times.get(r.customerId) ?? []), r.at.getTime()]);
+  for (const id of customerIds) out.set(id, attendanceDays(times.get(id) ?? [], nowMs, days));
+  return out;
 }
