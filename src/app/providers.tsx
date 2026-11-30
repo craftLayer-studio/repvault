@@ -5,11 +5,11 @@ import type { ReactNode } from "react";
 import { Theme } from "@astryxdesign/core/theme";
 import { LinkProvider } from "@astryxdesign/core/Link";
 import { ToastViewport } from "@astryxdesign/core/Toast";
-import { defaultThemeSlug, themeModes, themes } from "../astryx-themes";
+import { defaultThemeSlug, themes } from "../astryx-themes";
 
 export function Providers({ children }: { children: ReactNode }) {
   return (
-    <Theme theme={themes[defaultThemeSlug]} mode={themeModes[defaultThemeSlug] ?? "system"}>
+    <Theme theme={themes[defaultThemeSlug]} mode="light">
       <LinkProvider component={NextLink}>
         <ToastViewport position="bottomEnd" maxVisible={3}>
           {children}

@@ -11,7 +11,7 @@ importers:
       '@astryxdesign/core':
         specifier: 0.7.17
         version: 0.7.17(@stylexjs/stylex@0.19.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@astryxdesign/theme-gothic':
+      '@astryxdesign/theme-neutral':
         specifier: 0.7.17
         version: 0.7.17(@astryxdesign/core@0.7.17(@stylexjs/stylex@0.19.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
       '@electric-sql/pglite':
@@ -169,8 +169,8 @@ packages:
       react: '>=19.0.0'
       react-dom: '>=19.0.0'
 
-  '@astryxdesign/theme-gothic@0.7.17':
-    resolution: {integrity: sha512-JfjTP7yHSPvKnyxo6fJc5wEypaRWQ1y8dMjUeAxa9bYr+3zCu2IFRRj6w7newwMfy5CRMcfgBMeQg/1MRsTbeQ==}
+  '@astryxdesign/theme-neutral@0.7.17':
+    resolution: {integrity: sha512-me7cPMuSx6dx9FxMoThW0qyBe7CQI/H+79Dh7ScTN4BFd3C+xiabD5elzi9udZj0AVtNrmHzxJUY/tsDJWPW2w==}
     peerDependencies:
       '@astryxdesign/core': 0.7.17
       react: '>=19'
@@ -4624,7 +4624,7 @@ snapshots:
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@astryxdesign/theme-gothic@0.7.17(@astryxdesign/core@0.7.17(@stylexjs/stylex@0.19.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
+  '@astryxdesign/theme-neutral@0.7.17(@astryxdesign/core@0.7.17(@stylexjs/stylex@0.19.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
     dependencies:
       '@astryxdesign/core': 0.7.17(@stylexjs/stylex@0.19.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       lucide-react: 1.79.0(@types/react@19.3.0)(react@19.3.0)

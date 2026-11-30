@@ -1,0 +1,130 @@
+{
+  "name": "kesari",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#C2410C",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#78716C",
+      "source": "dial"
+    },
+    {
+      "thing": "corners",
+      "value": "6px",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "semibold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "headings",
+      "value": "tight",
+      "source": "dial",
+      "axis": "tracking"
+    },
+    {
+      "thing": "success",
+      "value": "#15803D",
+      "source": "dial"
+    },
+    {
+      "thing": "--color-background-body",
+      "value": "#F4F1EA",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-background-body",
+      "value": "#12100E",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "--font-family-body",
+      "value": "var(--font-barlow, Barlow), ui-sans-serif, system-ui, sans-serif",
+      "source": "token"
+    },
+    {
+      "thing": "--font-family-heading",
+      "value": "var(--font-barlow-condensed, 'Barlow Condensed'), 'Arial Narrow', sans-serif",
+      "source": "token"
+    },
+    {
+      "thing": "--color-accent",
+      "value": "#FB923C",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "info",
+      "value": "#0E7490",
+      "source": "dial"
+    },
+    {
+      "thing": "--text-display-1-size",
+      "value": "clamp(2.75rem, 1.5rem + 4.8vw, 5.5rem)",
+      "source": "token"
+    },
+    {
+      "thing": "--text-display-1-leading",
+      "value": "1",
+      "source": "token"
+    },
+    {
+      "thing": "--text-display-1-weight",
+      "value": "700",
+      "source": "token"
+    },
+    {
+      "thing": "--text-display-2-size",
+      "value": "clamp(2.25rem, 1.75rem + 2vw, 3.25rem)",
+      "source": "token"
+    },
+    {
+      "thing": "--text-display-2-leading",
+      "value": "1.05",
+      "source": "token"
+    },
+    {
+      "thing": "--text-display-2-weight",
+      "value": "700",
+      "source": "token"
+    },
+    {
+      "thing": "--text-heading-1-size",
+      "value": "2rem",
+      "source": "token"
+    },
+    {
+      "thing": "--text-heading-2-size",
+      "value": "1.625rem",
+      "source": "token"
+    },
+    {
+      "thing": "--text-heading-3-size",
+      "value": "1.3125rem",
+      "source": "token"
+    },
+    {
+      "thing": "--text-heading-4-size",
+      "value": "1.125rem",
+      "source": "token"
+    },
+    {
+      "thing": "--color-background-surface",
+      "value": "#1C1916",
+      "source": "token",
+      "mode": "dark"
+    }
+  ],
+  "lifted": [],
+  "palette": "a91693ad8d280a617a749ca148c3058520da2e67fcbcd322440b5986f0f71a8c"
+}
