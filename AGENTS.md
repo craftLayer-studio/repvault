@@ -61,7 +61,7 @@ QR engine, public storefront (gym page with plans), booking engine (PT and class
 
 ## Code
 
-Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Postgres (PGlite locally and in tests), Astryx design system with the `gothic` theme.
+Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Postgres (PGlite locally and in tests), Astryx design system with the custom `kesari` theme (built with `astryx experimental theme editor`, sources in `themes/kesari/`, app copy in `src/themes/kesari/`). Visual system: [DESIGN.md](DESIGN.md); product context for design work: [PRODUCT.md](PRODUCT.md).
 
 ### Structure
 
@@ -72,9 +72,9 @@ Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Po
 | `src/server/store/` | Use cases and data access, each scoped by `org_id`. `store.test.ts` runs them against in-memory PGlite. |
 | `src/server/adapters/` | `messaging.ts` (simulated WhatsApp to the `outbox` table), `payments.ts` (UPI intent links). |
 | `src/server/` | `http.ts` (input parsing, JSON errors), `session.ts` (signed httpOnly staff cookie, `requireStaff`), `rate-limit.ts`, `pages.ts`, `qr.ts`. |
-| `src/app/api/` | Thin route handlers: `public/*` (QR pages, rate-limited, no login), `auth/*`, `staff/*`, `owner/*`, `demo/reset`. |
+| `src/app/api/` | Thin route handlers: `public/*` (QR pages, rate-limited, no login), `auth/*`, `staff/*`, `owner/*`, `demo/reset`, `demo/signin` (demo mode only: one tap into the demo gym by role). |
 | `src/app/` | Pages: `/` landing, `/demo`, `/c/[token]` check-in, `/t/[token]` trial, `/m/[token]` member page, `/login`, `/desk`, `/owner`, `/owner/messages`, `/owner/settings`, `/owner/qr`, `/pt`. |
-| `src/components/` | Client components built from Astryx templates (dashboard, login-card, centered-hero, contact-form, shell-top-nav). |
+| `src/components/` | Client components built from Astryx templates (dashboard, login-card, centered-hero, contact-form, shell-top-nav). `PunchCard.tsx` draws attendance as a punch card (the visual signature). |
 
 ### Commands
 

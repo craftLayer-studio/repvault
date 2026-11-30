@@ -64,10 +64,10 @@ DATABASE_URL=postgres://... pnpm db:seed
 
 The demo gym is **Kesari Forge Fitness (Demo)**, a fictional gym in Indore with about 45 members, 5 walk-in leads, 2 trainers and 5 weeks of check-ins. All data is generated relative to today.
 
-1. Open `/` and click **Try the demo** (`/demo`). It shows both entrance QR codes, sample member pages and the staff phones.
+1. Open `/` and click **Try the demo** (`/demo`), or **Open the owner dashboard** to go straight in. The demo hub signs you in as owner, front desk or trainer in one tap (demo mode only), and links the entrance QR, walk-in QR, sample member pages and staff phones.
 2. **Walk-in QR** (`/t/<token>`): enter a name and any Indian mobile number. Both consent boxes start unticked. You get a trial pass; with the "updates" box ticked, the pass also goes to the simulated WhatsApp outbox.
 3. **Entrance QR** (`/c/<token>`): check in with the same phone (the device is remembered, so the next scan is one tap), or with a member phone from `/demo`. Expired members get a renew link instead.
-4. **Staff sign-in** (`/login`): owner `+91 98110 00001`, front desk `+91 98110 00002`, trainer `+91 98110 00003`. The OTP is shown on screen (demo mode).
+4. **Staff sign-in** (`/login`): owner `+91 98110 00001`, front desk `+91 98110 00002`, trainer `+91 98110 00003`, all listed on the sign-in screen. Tap one: the OTP is shown on screen and filled in (demo mode). The demo staff phones are shared by every visitor, so they are rate-limited per IP, not per phone.
 5. **Front desk** (`/desk`): live attendance (refreshes every 10 s), the new lead appears under Walk-in leads; sell a plan to convert it, take part-payments, freeze, or add a new member.
 6. **Owner dashboard** (`/owner`): active members, expiring in 7 days, revenue this month, check-ins and the 14-day attendance trend, peak hours, and the at-risk list with Nudge / Call / Dismiss. **Send today's reminders** runs the renewal and dues automation.
 7. **Messages** (`/owner/messages`): every simulated WhatsApp, with consent-skipped messages marked.
