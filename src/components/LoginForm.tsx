@@ -26,7 +26,7 @@ export function LoginForm({ demoStaff }: { demoStaff: { role: string; name: stri
   const [demoOtp, setDemoOtp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function sendCode(p = phone) {
+  async function getCode(p = phone) {
     setError(null);
     try {
       const r = await post<{ demoOtp?: string }>("/api/auth/otp", { phone: p });
@@ -67,15 +67,15 @@ export function LoginForm({ demoStaff }: { demoStaff: { role: string; name: stri
             {error && <Banner status="error" title={error} />}
             {step === "phone" ? (
               <>
-                <TextInput label="Mobile number" type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={phone} onChange={setPhone} onEnter={() => void sendCode()} size="lg" />
-                <Button label="Send code" variant="primary" size="lg" clickAction={() => sendCode()} />
+                <TextInput label="Mobile number" type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={phone} onChange={setPhone} onEnter={() => void getCode()} size="lg" />
+                <Button label="Get a code" variant="primary" size="lg" clickAction={() => getCode()} />
               </>
             ) : (
               <>
                 {demoOtp ? (
-                  <Banner status="info" title={`Demo code ${demoOtp}, filled in for you`} description="Shown on screen because this is the demo. A real gym's staff get it by SMS." />
+                  <Banner status="info" title={`Demo code ${demoOtp}, filled in for you`} description="Shown on screen because this is the demo. No SMS is sent." />
                 ) : (
-                  <Banner status="info" title="If this number belongs to staff, a code has been sent." />
+                  <Banner status="info" title="Enter your code" description="SMS is not connected yet, so no code was sent. Only the demo gym's staff numbers show their code here." />
                 )}
                 <TextInput label="6-digit code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={setCode} onEnter={() => void verify()} size="lg" hasAutoFocus />
                 <Button label="Sign in" variant="primary" size="lg" clickAction={verify} />
@@ -97,7 +97,7 @@ export function LoginForm({ demoStaff }: { demoStaff: { role: string; name: stri
                           size="sm"
                           clickAction={async () => {
                             setPhone(s.phone);
-                            await sendCode(s.phone);
+                            await getCode(s.phone);
                           }}
                         />
                       }

@@ -12,7 +12,7 @@ export const OTP_MAX_PER_10_MIN = 3;
 
 const hash = (phone: string, code: string) => createHash("sha256").update(`${phone}:${code}`).digest("hex");
 
-/** Demo mode shows the OTP on screen. Real SMS needs an SMS adapter (not built). */
+/** Demo mode shows the OTP on screen for the demo gym's staff. Real SMS needs an SMS adapter (not built). */
 export const isDemoMode = () => process.env.DEMO_MODE !== "off";
 
 export async function requestOtp(db: Db, phone: string, nowMs = Date.now()) {
@@ -32,7 +32,9 @@ export async function requestOtp(db: Db, phone: string, nowMs = Date.now()) {
   }
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.insert(otpCodes).values({ id: newId("otp"), phone, codeHash: hash(phone, code), expiresAt: new Date(nowMs + OTP_TTL_MS), createdAt: new Date(nowMs) });
-  const demoOtp = isDemoMode() && member ? code : undefined;
+  // Only the demo gym's public staff numbers show their code. For any other number the reply must not
+  // tell whether it belongs to staff, let alone hand over the code.
+  const demoOtp = sharedDemoPhone ? code : undefined;
   return { sent: true, demoOtp, demoCode: demoOtp };
 }
 
