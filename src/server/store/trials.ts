@@ -2,7 +2,7 @@ import { and, desc, eq, gte } from "drizzle-orm";
 import { DAY_MS, isTrialValid, trialPassText, trialWindow } from "@/domain";
 import type { Db } from "../db/client";
 import { customers, trialPasses } from "../db/schema";
-import { customerByPhone, messageCustomer, recordFirstConsent } from "./customers";
+import { customersByPhone, messageCustomer, recordFirstConsent } from "./customers";
 import { newId, newToken, trialCode } from "./ids";
 import { orgByTrialToken } from "./org";
 
@@ -27,7 +27,7 @@ export async function claimTrial(db: Db, input: ClaimTrialInput, nowMs = Date.no
   const now = new Date(nowMs);
   const org = await orgByTrialToken(db, input.trialToken);
   return db.transaction(async (tx) => {
-    let customer = await customerByPhone(tx, org.id, input.phone);
+    let [customer] = await customersByPhone(tx, org.id, input.phone);
     if (customer?.kind === "member") return { outcome: "already_member" };
     if (customer) {
       const [last] = await tx

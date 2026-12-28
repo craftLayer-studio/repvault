@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import type { ImportCells } from "@/domain";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 const createdAt = () => ts("created_at").notNull().default(sql`now()`);
@@ -11,6 +12,10 @@ export const orgs = pgTable("orgs", {
   city: text("city").notNull(),
   address: text("address").notNull().default(""),
   gstin: text("gstin"),
+  /** The owner's answer to "GST registered?". Null: not asked yet, so a saved GSTIN decides. */
+  gstRegistered: boolean("gst_registered"),
+  /** Up to 4 capital letters in front of receipt numbers. Null: not chosen. */
+  receiptPrefix: text("receipt_prefix"),
   upiVpa: text("upi_vpa").notNull(),
   whatsapp: text("whatsapp").notNull(),
   /** Unguessable token in the entrance (check-in) QR. */
@@ -40,13 +45,15 @@ export const staff = pgTable(
   (t) => [uniqueIndex("staff_org_phone").on(t.orgId, t.phone), index("staff_phone").on(t.phone)],
 );
 
-/** Members and walk-in leads, keyed by E.164 phone per org (the CRM). */
+/** Members and walk-in leads (the CRM), keyed per org by E.164 phone and `familyNo`: a family can share one phone. */
 export const customers = pgTable(
   "customers",
   {
     id: text("id").primaryKey(),
     orgId: text("org_id").notNull().references(() => orgs.id),
     phone: text("phone").notNull(),
+    /** 0 for the first person on this phone, then 1, 2, ... for others in the family. */
+    familyNo: integer("family_no").notNull().default(0),
     name: text("name").notNull(),
     kind: text("kind", { enum: ["lead", "member"] }).notNull(),
     leadStage: text("lead_stage", { enum: ["new", "contacted", "visited", "converted", "lost"] }),
@@ -55,9 +62,15 @@ export const customers = pgTable(
     /** Unguessable token for the member's personal page (/m/<token>) used in WhatsApp links. */
     accessToken: text("access_token").notNull().unique(),
     memberSince: ts("member_since"),
+    /** Set for people who came in with an import. They gave no consent here, so they have no consent record. */
+    importedAt: ts("imported_at"),
+    memberCode: text("member_code"),
+    /** The batch as written in the imported list. */
+    batchLabel: text("batch_label"),
+    notes: text("notes"),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("customers_org_phone").on(t.orgId, t.phone), index("customers_org_kind").on(t.orgId, t.kind)],
+  (t) => [uniqueIndex("customers_org_phone_family").on(t.orgId, t.phone, t.familyNo), index("customers_org_kind").on(t.orgId, t.kind)],
 );
 
 export const consentRecords = pgTable(
@@ -79,9 +92,14 @@ export const plans = pgTable("plans", {
   id: text("id").primaryKey(),
   orgId: text("org_id").notNull().references(() => orgs.id),
   name: text("name").notNull(),
+  /** Length in days; for a plan in months an average, used only to sort. */
   durationDays: integer("duration_days").notNull(),
+  /** Length in calendar months. Null for a plan counted in days. */
+  durationMonths: integer("duration_months"),
   /** Price before GST, paise. */
   pricePaise: integer("price_paise").notNull(),
+  /** What the member pays, GST inside, paise. Null on plans saved before this column: GST is then added to `pricePaise`. */
+  finalPricePaise: integer("final_price_paise"),
   /** GST in basis points (500 = 5%). */
   gstBp: integer("gst_bp").notNull(),
   active: boolean("active").notNull().default(true),
@@ -104,6 +122,8 @@ export const memberships = pgTable(
     /** Total including GST, paise. */
     totalPaise: integer("total_paise").notNull(),
     paidPaise: integer("paid_paise").notNull().default(0),
+    /** Brought in by an import: total and paid are opening balances, with no payment or receipt behind them. */
+    isOpening: boolean("is_opening").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [index("memberships_org_end").on(t.orgId, t.endAt), index("memberships_customer").on(t.orgId, t.customerId)],
@@ -205,3 +225,40 @@ export const otpCodes = pgTable("otp_codes", {
   usedAt: ts("used_at"),
   createdAt: createdAt(),
 });
+
+/** One saved member import. Undoing it marks the row; the row itself stays. */
+export const importBatches = pgTable(
+  "import_batches",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull().references(() => orgs.id),
+    staffId: text("staff_id").notNull(),
+    fileName: text("file_name"),
+    rowCount: integer("row_count").notNull(),
+    okCount: integer("ok_count").notNull(),
+    errorCount: integer("error_count").notNull(),
+    status: text("status", { enum: ["done", "undone"] }).notNull().default("done"),
+    /** When this staff member ticked "These members gave me this number for membership messages". Null: not ticked. */
+    consentStatementAt: ts("consent_statement_at"),
+    createdAt: createdAt(),
+    undoneAt: ts("undone_at"),
+  },
+  (t) => [index("import_batches_org").on(t.orgId, t.createdAt)],
+);
+
+export const importRows = pgTable(
+  "import_rows",
+  {
+    id: text("id").primaryKey(),
+    batchId: text("batch_id").notNull().references(() => importBatches.id),
+    orgId: text("org_id").notNull().references(() => orgs.id),
+    rowNo: integer("row_no").notNull(),
+    /** The cells of a row that needs fixing, so it can be downloaded. Cleared after 30 days; never kept for other rows. */
+    raw: jsonb("raw").$type<ImportCells>(),
+    status: text("status", { enum: ["imported", "fix", "already", "undone"] }).notNull(),
+    error: text("error"),
+    /** Who the row became. Null once undone. */
+    customerId: text("customer_id"),
+  },
+  (t) => [index("import_rows_batch").on(t.orgId, t.batchId)],
+);

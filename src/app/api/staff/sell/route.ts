@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     if (!customerId) {
       if (typeof body.newCustomer !== "object" || body.newCustomer === null) throw new BadRequest("Pick a member or enter a new one");
       const n = body.newCustomer as Record<string, unknown>;
-      newCustomer = { name: personName(n), phone: phone(n), consentService: bool(n, "consentService"), consentMarketing: bool(n, "consentMarketing") };
+      newCustomer = { name: personName(n), phone: phone(n), consentService: bool(n, "consentService"), consentMarketing: bool(n, "consentMarketing"), sharesPhone: bool(n, "sharesPhone") };
     }
     return sellMembership(await getDb(), {
       orgId: s.orgId,

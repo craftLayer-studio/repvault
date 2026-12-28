@@ -232,7 +232,7 @@ describe("GST", () => {
   };
 
   it("is not charged anywhere by a gym with no GSTIN", async () => {
-    await db.update(plans).set({ pricePaise: 100000, gstBp: 500 }).where(eq(plans.id, (await monthly()).id));
+    await db.update(plans).set({ pricePaise: 100000, finalPricePaise: null, gstBp: 500 }).where(eq(plans.id, (await monthly()).id));
     const q = await quotes(NOW);
     expect(q).toMatchObject({ sale: 100000, renewal: 100000, page: { totalPaise: 100000, gstPaise: 0 } });
     expect(q.page.upi).toContain("am=1000.00");
@@ -240,8 +240,8 @@ describe("GST", () => {
   });
 
   it("is charged at the plan's rate everywhere once the gym has a GSTIN", async () => {
-    await db.update(orgs).set({ gstin: "23ABCDE1234F1Z5" }).where(eq(orgs.id, orgId));
-    await db.update(plans).set({ pricePaise: 100000, gstBp: 500 }).where(eq(plans.id, (await monthly()).id));
+    await db.update(orgs).set({ gstRegistered: true, gstin: "23ABCDE1234F1Z5" }).where(eq(orgs.id, orgId));
+    await db.update(plans).set({ pricePaise: 100000, finalPricePaise: null, gstBp: 500 }).where(eq(plans.id, (await monthly()).id));
     const q = await quotes(NOW);
     expect(q).toMatchObject({ sale: 105000, renewal: 105000, page: { totalPaise: 105000, gstPaise: 5000 } });
     expect(q.page.upi).toContain("am=1050.00");
@@ -352,8 +352,8 @@ describe("the price in a renewal reminder", () => {
 
   it("follows the member's own plan, not another plan with the same name", async () => {
     const body = await reminder(async (plan) => {
-      await db.update(plans).set({ name: "Monthly 2027", pricePaise: 170000 }).where(eq(plans.id, plan.id));
-      await db.insert(plans).values({ ...plan, id: "pln_lookalike", durationDays: 1, pricePaise: 99900 });
+      await db.update(plans).set({ name: "Monthly 2027", finalPricePaise: 170000 }).where(eq(plans.id, plan.id));
+      await db.insert(plans).values({ ...plan, id: "pln_lookalike", durationDays: 1, finalPricePaise: 99900 });
     });
     expect(body).toContain("₹1,700 ");
   });

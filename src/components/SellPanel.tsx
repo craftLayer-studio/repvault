@@ -14,7 +14,8 @@ import { formatINR } from "@/domain";
 export type PlanOption = {
   id: string;
   name: string;
-  durationDays: number;
+  /** "3 months" or "45 days". */
+  length: string;
   totalPaise: number;
   /** GST inside the total; 0 when the gym charges none. */
   gstPaise: number;
@@ -57,7 +58,7 @@ export function SellPanel({
         <Heading level={3}>{title}</Heading>
         <Selector
           label="Plan"
-          options={plans.map((p) => ({ value: p.id, label: `${p.name} · ${p.durationDays} days · ${formatINR(p.totalPaise)}${p.gstPaise > 0 ? " incl. GST" : ""}` }))}
+          options={plans.map((p) => ({ value: p.id, label: `${p.name} · ${p.length} · ${formatINR(p.totalPaise)}${p.gstPaise > 0 ? " incl. GST" : ""}` }))}
           value={planId}
           onChange={(v) => {
             if (!v) return;

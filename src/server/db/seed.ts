@@ -1,6 +1,6 @@
-import { sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { DAY_MS, HOUR_MS, MINUTE_MS, NOTICE_VERSION, periodFor, planPrice, startOfDayIST } from "@/domain";
-import type { Db } from "./client";
+import type { Db, Tx } from "./client";
 import * as t from "./schema";
 import { newId, newToken } from "../store/ids";
 
@@ -44,13 +44,31 @@ export async function seedIfEmpty(db: Db, nowMs = Date.now()): Promise<boolean> 
   return true;
 }
 
+/** Every table with an `org_id`, children before the rows they point to. */
+export const ORG_TABLES = [t.importRows, t.importBatches, t.ptSessions, t.riskActions, t.outbox, t.trialPasses, t.checkIns, t.payments, t.memberships, t.plans, t.consentRecords, t.customers, t.staff] as const;
+
+/** Empty the whole database, every gym in it. For tests only. */
 export async function resetDb(db: Db): Promise<void> {
-  await db.execute(
-    sql`TRUNCATE ${t.otpCodes}, ${t.ptSessions}, ${t.riskActions}, ${t.outbox}, ${t.trialPasses}, ${t.checkIns}, ${t.payments}, ${t.memberships}, ${t.plans}, ${t.consentRecords}, ${t.customers}, ${t.staff}, ${t.orgs} CASCADE`,
-  );
+  await db.execute(sql`TRUNCATE ${sql.join([t.otpCodes, ...ORG_TABLES, t.orgs], sql`, `)} CASCADE`);
 }
 
-export async function seedDemo(db: Db, nowMs = Date.now()): Promise<{ orgId: string }> {
+const RESET_LOCK = 814_2027;
+
+/** Wipe the demo gym and fill it again, all or nothing. Other gyms in the same database are not touched. */
+export async function resetDemo(db: Db, nowMs = Date.now()): Promise<{ orgId: string }> {
+  return db.transaction(async (tx) => {
+    // Two visitors can press Reset together; the second waits and still leaves one demo gym.
+    await tx.execute(sql`select pg_advisory_xact_lock(${RESET_LOCK})`);
+    const demos = (await tx.select({ id: t.orgs.id }).from(t.orgs).where(eq(t.orgs.isDemo, true))).map((o) => o.id);
+    if (demos.length) {
+      for (const table of ORG_TABLES) await tx.delete(table).where(inArray(table.orgId, demos));
+      await tx.delete(t.orgs).where(inArray(t.orgs.id, demos));
+    }
+    return seedDemo(tx, nowMs);
+  });
+}
+
+export async function seedDemo(db: Db | Tx, nowMs = Date.now()): Promise<{ orgId: string }> {
   const rand = rng(20261125);
   const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)];
   const today = startOfDayIST(nowMs);
@@ -62,6 +80,8 @@ export async function seedDemo(db: Db, nowMs = Date.now()): Promise<{ orgId: str
     city: DEMO.city,
     address: "2nd floor, 14 Scheme 54, Vijay Nagar, Indore 452010 (fictional)",
     gstin: null,
+    gstRegistered: false,
+    receiptPrefix: "KFF",
     upiVpa: "kesariforge.demo@okdemo",
     whatsapp: "+919811000001",
     checkinToken: newToken(),
@@ -83,10 +103,10 @@ export async function seedDemo(db: Db, nowMs = Date.now()): Promise<{ orgId: str
 
   const planDefs = [
     // The demo gym has no GSTIN, so members pay exactly these prices: ₹1,600 / ₹4,400 / ₹8,000 / ₹14,000.
-    { name: "Monthly", durationDays: 30, pricePaise: 160000 },
-    { name: "Quarterly", durationDays: 90, pricePaise: 440000 },
-    { name: "Half-yearly", durationDays: 180, pricePaise: 800000 },
-    { name: "Annual", durationDays: 365, pricePaise: 1400000 },
+    { name: "Monthly", durationDays: 30, pricePaise: 160000, finalPricePaise: 160000 },
+    { name: "Quarterly", durationDays: 90, pricePaise: 440000, finalPricePaise: 440000 },
+    { name: "Half-yearly", durationDays: 180, pricePaise: 800000, finalPricePaise: 800000 },
+    { name: "Annual", durationDays: 365, pricePaise: 1400000, finalPricePaise: 1400000 },
   ];
   const plans = planDefs.map((p) => ({ id: newId("pln"), orgId, gstBp: 500, active: true, ...p }));
   await db.insert(t.plans).values(plans);

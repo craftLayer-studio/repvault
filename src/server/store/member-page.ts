@@ -1,10 +1,11 @@
-import { and, asc, eq, gte } from "drizzle-orm";
-import { attendanceDays, daysToExpiry, membershipStatus, OUTBOX_STATUS_TEXT, planPrice, startOfDayIST, type ConsentPurpose } from "@/domain";
+import { and, asc, eq, gte, inArray, isNotNull } from "drizzle-orm";
+import { attendanceDays, daysToExpiry, membershipStatus, OUTBOX_STATUS_TEXT, planLengthText, planPrice, readImportPhone, startOfDayIST, type ConsentPurpose } from "@/domain";
 import type { Db } from "../db/client";
 import { checkIns, customers, ptSessions, staff } from "../db/schema";
 import { consentState, customerByAccessToken, recordConsent } from "./customers";
-import { currentMembership, customerDues, latestMembership, listPlans, summarize, toPeriod, upiLink } from "./memberships";
+import { currentMembership, customerDues, latestMembership, summarize, toPeriod, upiLink } from "./memberships";
 import { orgById } from "./org";
+import { listPlans } from "./plans";
 import { listTrainers } from "./pt";
 
 /** Everything the member's own page (/m/<token>) shows. No login: the token is the key. */
@@ -23,7 +24,7 @@ export async function memberPage(db: Db, accessToken: string, nowMs = Date.now()
   }
   const plans = (await listPlans(db, org.id)).map((p) => {
     const { gst, total } = planPrice(org, p);
-    return { id: p.id, name: p.name, durationDays: p.durationDays, totalPaise: total, gstPaise: gst, upi: upiLink(org, total, `${p.name} - ${c.name}`.slice(0, 80), c.id.slice(-12)) };
+    return { id: p.id, name: p.name, length: planLengthText(p), totalPaise: total, gstPaise: gst, upi: upiLink(org, total, `${p.name} - ${c.name}`.slice(0, 80), c.id.slice(-12)) };
   });
   const duesPaise = await customerDues(db, org.id, c.id);
   const duesUpi = duesPaise > 0 ? upiLink(org, duesPaise, `Dues - ${c.name}`.slice(0, 80), c.id.slice(-12)) : null;
@@ -85,7 +86,7 @@ export async function exportCustomer(db: Db, orgId: string, customerId: string) 
  * no longer linked to a name or phone; consents are withdrawn; message bodies are blanked.
  */
 export async function eraseCustomer(db: Db, orgId: string, customerId: string, nowMs = Date.now()) {
-  const { outbox } = await import("../db/schema");
+  const { importRows, outbox } = await import("../db/schema");
   const { newToken } = await import("./ids");
   return db.transaction(async (tx) => {
     const [c] = await tx.select().from(customers).where(and(eq(customers.orgId, orgId), eq(customers.id, customerId)));
@@ -93,9 +94,16 @@ export async function eraseCustomer(db: Db, orgId: string, customerId: string, n
     await recordConsent(tx, orgId, c.id, { service: false, marketing: false }, "desk", new Date(nowMs));
     await tx
       .update(customers)
-      .set({ name: "Erased member", phone: `erased:${c.id}`, goal: null, accessToken: newToken() })
+      .set({ name: "Erased member", phone: `erased:${c.id}`, goal: null, memberCode: null, batchLabel: null, notes: null, accessToken: newToken() })
       .where(eq(customers.id, c.id));
     await tx.update(outbox).set({ toAddress: "erased", body: "[erased on request]" }).where(and(eq(outbox.orgId, orgId), eq(outbox.customerId, c.id)));
+    // Rows of an import that failed are kept to be fixed; the ones with this number are about this person.
+    const leftover = await tx.select({ id: importRows.id, raw: importRows.raw }).from(importRows).where(and(eq(importRows.orgId, orgId), isNotNull(importRows.raw)));
+    const theirs = leftover.filter((r) => {
+      const read = readImportPhone(r.raw?.phone ?? "");
+      return "phone" in read && read.phone === c.phone;
+    });
+    if (theirs.length) await tx.update(importRows).set({ raw: null }).where(and(eq(importRows.orgId, orgId), inArray(importRows.id, theirs.map((r) => r.id))));
     return { ok: true };
   });
 }

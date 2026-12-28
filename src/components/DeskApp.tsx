@@ -19,7 +19,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { CONSENT_TEXT, formatDateIST, formatINR, formatPhone, formatTimeIST, invoiceLabel, waMeLink, type LeadStage, type MembershipStatus } from "@/domain";
+import { CONSENT_TEXT, formatDateIST, formatINR, formatPhone, formatTimeIST, invoiceLabel, pageLinkText, waMeLink, type LeadStage, type MembershipStatus } from "@/domain";
 import { post } from "@/lib/client";
 import { STATUS_BADGE } from "./MemberPage";
 import { PaymentFields, SellPanel, type PayMode, type PlanOption } from "./SellPanel";
@@ -32,6 +32,10 @@ export type DeskMember = {
   lastVisitAt: number | null;
   /** The member's own page, for staff to pass on. */
   memberUrl: string;
+  needsNotice: boolean;
+  memberCode: string | null;
+  batchLabel: string | null;
+  notes: string | null;
   /** Everything the member owes, over current and expired memberships. */
   duesPaise: number;
   membership: { id: string; planName: string; status: MembershipStatus; endAt: number; daysToExpiry: number; frozenUntil: number | null } | null;
@@ -204,7 +208,8 @@ function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; member
     const s = q.trim().toLowerCase();
     const digits = s.replace(/\D/g, "");
     return members.filter((m) => {
-      if (s && !m.name.toLowerCase().includes(s) && !(digits.length >= 3 && m.phone.includes(digits))) return false;
+      const words = [m.name, m.memberCode, m.batchLabel, m.notes].join(" ").toLowerCase();
+      if (s && !words.includes(s) && !(digits.length >= 3 && m.phone.includes(digits))) return false;
       const st = m.membership?.status;
       if (filter === "expiring") return st === "expiring";
       if (filter === "expired") return st === "expired";
@@ -216,7 +221,7 @@ function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; member
   return (
     <VStack gap={4}>
       <HStack gap={3} wrap="wrap" vAlign="end">
-        <TextInput label="Search" isLabelHidden placeholder="Search name or phone" startIcon="search" value={q} onChange={setQ} hasClear width={320} />
+        <TextInput label="Search" isLabelHidden placeholder="Search name, phone or code" startIcon="search" value={q} onChange={setQ} hasClear width={320} />
         <SegmentedControl label="Filter members" value={filter} onChange={setFilter}>
           <SegmentedControlItem value="all" label="All" />
           <SegmentedControlItem value="active" label="Active" />
@@ -243,6 +248,7 @@ function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; member
                     <Text type="supporting" color="secondary">
                       {m.membership ? `${m.membership.planName} · ${m.membership.status === "expired" ? "ended" : "till"} ${formatDateIST(m.membership.endAt)}${m.membership.status !== "expired" ? ` (${m.membership.daysToExpiry}d)` : ""}` : "No membership"} · last visit {m.lastVisitAt ? formatDateIST(m.lastVisitAt) : "never"}
                     </Text>
+                    {(m.memberCode || m.batchLabel || m.notes) && <Text type="supporting" color="secondary">{[m.memberCode && `Code ${m.memberCode}`, m.batchLabel && `Batch ${m.batchLabel}`, m.notes].filter(Boolean).join(" · ")}</Text>}
                     {m.membership?.frozenUntil && <Text type="supporting" color="secondary">Cannot check in. Back on {formatDateIST(m.membership.frozenUntil)}</Text>}
                     {m.duesPaise > 0 && <Text type="supporting" color="accent" weight="semibold">{formatINR(m.duesPaise)} due</Text>}
                   </VStack>
@@ -251,7 +257,7 @@ function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; member
                     <Button label={m.membership ? "Renew" : "Sell plan"} size="sm" onClick={() => setPanel({ kind: "sell", id: m.id, name: m.name, renew: !!m.membership })} />
                     {m.duesPaise > 0 && <Button label="Take payment" size="sm" onClick={() => setPanel({ kind: "pay", id: m.id, name: m.name, dues: m.duesPaise })} />}
                     {m.membership && (m.membership.status === "active" || m.membership.status === "expiring") && <Button label="Freeze" size="sm" variant="ghost" onClick={() => setPanel({ kind: "freeze", id: m.membership!.id, name: m.name })} />}
-                    {m.phone.startsWith("+") && <Button label="WhatsApp their page" size="sm" variant="ghost" href={waMeLink(m.phone, `Hi ${m.name.split(" ")[0]}, this is your ${gym} page: ${m.memberUrl} Open it once on this phone and the entrance QR will check you in with one tap.`)} target="_blank" rel="noopener noreferrer" />}
+                    {m.phone.startsWith("+") && <Button label="WhatsApp their page" size="sm" variant="ghost" href={waMeLink(m.phone, pageLinkText({ name: m.name, gym, link: m.memberUrl, needsNotice: m.needsNotice }))} target="_blank" rel="noopener noreferrer" />}
                   </HStack>
                 </Grid>
               }
@@ -302,6 +308,7 @@ function NewMemberForm({ plans, onDone, run }: { plans: PlanOption[]; onDone: ()
   const [phone, setPhone] = useState("");
   const [service, setService] = useState(false);
   const [marketing, setMarketing] = useState(false);
+  const [sharesPhone, setSharesPhone] = useState(false);
   const [key, setKey] = useState(0);
   return (
     <Grid columns={{ minWidth: 320, max: 2, repeat: "fit" }} gap={4}>
@@ -310,6 +317,7 @@ function NewMemberForm({ plans, onDone, run }: { plans: PlanOption[]; onDone: ()
           <Heading level={3}>Member details</Heading>
           <TextInput label="Name" value={name} onChange={setName} isRequired />
           <TextInput label="Mobile number" type="tel" inputMode="tel" value={phone} onChange={setPhone} isRequired />
+          <CheckboxInput label="Someone else in the family uses this number" value={sharesPhone} onChange={setSharesPhone} />
           <Text type="label">Consent (ask the member; leave unticked if they say no)</Text>
           <CheckboxInput label={CONSENT_TEXT.service} value={service} onChange={setService} />
           <CheckboxInput label={CONSENT_TEXT.marketing} value={marketing} onChange={setMarketing} />
@@ -319,10 +327,10 @@ function NewMemberForm({ plans, onDone, run }: { plans: PlanOption[]; onDone: ()
         key={key}
         title="Plan and payment"
         plans={plans}
-        onCancel={() => { setName(""); setPhone(""); setService(false); setMarketing(false); setKey((k) => k + 1); }}
+        onCancel={() => { setName(""); setPhone(""); setService(false); setMarketing(false); setSharesPhone(false); setKey((k) => k + 1); }}
         onSubmit={async (planId, paidPaise, mode) => {
           const r = await run(
-            () => post<{ invoiceNo: string | null }>("/api/staff/sell", { newCustomer: { name, phone, consentService: service, consentMarketing: marketing }, planId, paidPaise, mode }),
+            () => post<{ invoiceNo: string | null }>("/api/staff/sell", { newCustomer: { name, phone, consentService: service, consentMarketing: marketing, sharesPhone }, planId, paidPaise, mode }),
             (x) => `${name} added${x.invoiceNo ? `. Invoice ${x.invoiceNo}` : ""}`,
           );
           if (r) onDone();

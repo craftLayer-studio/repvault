@@ -1,12 +1,11 @@
-/* `pnpm db:seed` seeds an empty database; `pnpm db:seed --reset` wipes it and reseeds the demo gym. */
+/* `pnpm db:seed` seeds an empty database; `pnpm db:seed --reset` wipes and reseeds the demo gym only. */
 import { getDb } from "./client";
-import { resetDb, seedDemo, seedIfEmpty } from "./seed";
+import { resetDemo, seedIfEmpty } from "./seed";
 
 async function main() {
   const db = await getDb(); // getDb already auto-seeds an empty DB
   if (process.argv.includes("--reset")) {
-    await resetDb(db);
-    await seedDemo(db);
+    await resetDemo(db);
     console.log("Demo data reset.");
   } else {
     const seeded = await seedIfEmpty(db);

@@ -7,7 +7,8 @@ import {
   isFrozen,
   memberDues,
   membershipStatus,
-  periodFor,
+  nameKey,
+  planPeriod,
   planPrice,
   receiptText,
   renewalFirstDay,
@@ -17,16 +18,16 @@ import {
   type MembershipStatus,
 } from "@/domain";
 import type { Db, Tx } from "../db/client";
-import { customers, memberships, payments, plans } from "../db/schema";
+import { customers, memberships, payments } from "../db/schema";
 import { payments as paymentAdapter } from "../adapters/payments";
 import { appUrl } from "../config";
-import { customerById, customerByPhone, messageCustomer, recordConsent, type Customer } from "./customers";
+import { customerById, customersByPhone, messageCustomer, recordConsent, type Customer } from "./customers";
 import { notFound, StoreError } from "./errors";
 import { newId, newToken } from "./ids";
 import { nextInvoiceNo, orgById, type Org } from "./org";
+import { planById } from "./plans";
 
 export type Membership = typeof memberships.$inferSelect;
-export type Plan = typeof plans.$inferSelect;
 export type PaymentMode = "upi" | "cash" | "card";
 
 export const toPeriod = (m: Membership): MembershipPeriod => ({
@@ -104,39 +105,6 @@ export async function currentMembership(db: Db | Tx, orgId: string, customerId: 
   return live ?? rows.at(-1) ?? null;
 }
 
-export async function listPlans(db: Db, orgId: string, includeInactive = false): Promise<Plan[]> {
-  const rows = await db.select().from(plans).where(eq(plans.orgId, orgId)).orderBy(asc(plans.durationDays));
-  return includeInactive ? rows : rows.filter((p) => p.active);
-}
-
-export async function planById(db: Db | Tx, orgId: string, planId: string): Promise<Plan> {
-  const [p] = await db.select().from(plans).where(and(eq(plans.orgId, orgId), eq(plans.id, planId)));
-  if (!p) throw notFound("Plan");
-  return p;
-}
-
-export async function savePlan(
-  db: Db,
-  orgId: string,
-  input: { id?: string; name: string; durationDays: number; pricePaise: number; gstBp: number; active: boolean },
-): Promise<Plan> {
-  if (!Number.isInteger(input.durationDays) || input.durationDays < 1 || input.durationDays > 730) {
-    throw new StoreError(400, "Duration must be 1-730 days");
-  }
-  if (!Number.isInteger(input.pricePaise) || input.pricePaise < 100 || input.pricePaise > 100_000_00) {
-    throw new StoreError(400, "Price must be between ₹1 and ₹1,00,000");
-  }
-  if (![0, 500, 1200, 1800].includes(input.gstBp)) throw new StoreError(400, "GST must be 0%, 5%, 12% or 18%");
-  const values = { name: input.name, durationDays: input.durationDays, pricePaise: input.pricePaise, gstBp: input.gstBp, active: input.active };
-  if (input.id) {
-    const [p] = await db.update(plans).set(values).where(and(eq(plans.orgId, orgId), eq(plans.id, input.id))).returning();
-    if (!p) throw notFound("Plan");
-    return p;
-  }
-  const [p] = await db.insert(plans).values({ id: newId("pln"), orgId, ...values }).returning();
-  return p;
-}
-
 export function memberLink(c: Pick<Customer, "accessToken">): string {
   return `${appUrl()}/m/${c.accessToken}`;
 }
@@ -167,13 +135,57 @@ async function insertPayment(
   return invoiceNo;
 }
 
+export interface NewCustomer {
+  name: string;
+  phone: string;
+  consentService: boolean;
+  consentMarketing: boolean;
+  /** Staff confirmed that someone else in the family already uses this number. */
+  sharesPhone?: boolean;
+}
+
+/**
+ * The person typed at the desk. The same name on the same number is the person we have. Another name on
+ * a known number is asked about first, so a plan never lands on the wrong member of a family.
+ */
+async function findOrAddCustomer(tx: Tx, org: Org, input: NewCustomer, now: Date): Promise<Customer> {
+  // Someone else can take the same number between the read and the write; then look again.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const onPhone = await customersByPhone(tx, org.id, input.phone);
+    const same = onPhone.find((c) => nameKey(c.name) === nameKey(input.name));
+    if (same) return same;
+    if (onPhone.length > 0 && !input.sharesPhone) {
+      throw new StoreError(409, `${onPhone.map((c) => c.name).join(" and ")} already uses this number. Find them under Members, or tick "Someone else in the family uses this number" to add ${input.name}.`);
+    }
+    const [added] = await tx
+      .insert(customers)
+      .values({
+        id: newId("cus"),
+        orgId: org.id,
+        phone: input.phone,
+        familyNo: Math.max(-1, ...onPhone.map((c) => c.familyNo)) + 1,
+        name: input.name,
+        kind: "member",
+        source: "desk",
+        accessToken: newToken(),
+        createdAt: now,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (!added) continue;
+    await recordConsent(tx, org.id, added.id, { service: input.consentService, marketing: input.consentMarketing }, "desk", now);
+    return added;
+  }
+  throw new StoreError(409, "This number is being added on another screen. Try again.");
+}
+
 export interface SellInput {
   orgId: string;
   staffId?: string;
   /** Existing customer (lead or member) ... */
   customerId?: string;
   /** ... or a new walk-in registered at the desk. */
-  newCustomer?: { name: string; phone: string; consentService: boolean; consentMarketing: boolean };
+  newCustomer?: NewCustomer;
   planId: string;
   paidPaise: number;
   mode: PaymentMode;
@@ -198,32 +210,7 @@ export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now(
     if (input.customerId) {
       customer = await customerById(tx, org.id, input.customerId);
     } else if (input.newCustomer) {
-      const existing = await customerByPhone(tx, org.id, input.newCustomer.phone);
-      if (existing) {
-        customer = existing;
-      } else {
-        [customer] = await tx
-          .insert(customers)
-          .values({
-            id: newId("cus"),
-            orgId: org.id,
-            phone: input.newCustomer.phone,
-            name: input.newCustomer.name,
-            kind: "member",
-            source: "desk",
-            accessToken: newToken(),
-            createdAt: now,
-          })
-          .returning();
-        await recordConsent(
-          tx,
-          org.id,
-          customer.id,
-          { service: input.newCustomer.consentService, marketing: input.newCustomer.consentMarketing },
-          "desk",
-          now,
-        );
-      }
+      customer = await findOrAddCustomer(tx, org, input.newCustomer, now);
     } else {
       throw new StoreError(400, "Pick a member or enter a new one");
     }
@@ -239,7 +226,7 @@ export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now(
       throw new StoreError(409, `${plan.name} was sold to ${customer.name} a moment ago. Open the member's page before you sell it again.`);
     }
     const isRenewal = prev !== null;
-    const period = periodFor(plan.durationDays, renewalFirstDay(prev ? toPeriod(prev) : null, nowMs));
+    const period = planPeriod(plan, renewalFirstDay(prev ? toPeriod(prev) : null, nowMs));
     const [m] = await tx
       .insert(memberships)
       .values({

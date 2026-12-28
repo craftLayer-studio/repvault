@@ -18,8 +18,10 @@ import { customers, outbox, riskActions, trialPasses } from "../db/schema";
 import { customerById, messageCustomer } from "./customers";
 import { StoreError } from "./errors";
 import { newId } from "./ids";
-import { listPlans, memberLink } from "./memberships";
+import { clearOldImportText } from "./imports";
+import { memberLink } from "./memberships";
 import { orgById } from "./org";
+import { listPlans } from "./plans";
 import { listMembers } from "./roster";
 
 /** `sent` counts messages written to the outbox; the adapter is simulated, so none left the app. */
@@ -41,10 +43,12 @@ function weekKey(nowMs: number): string {
  * Daily automation (run by a cron in production; a button in the demo):
  * renewal reminders T-7/T-3/T-0/T+3, win-back T+10, weekly dues reminders, and a next-day
  * offer to trial leads. Each message has a dedupe key so re-running is safe.
+ * It also clears the text of old import rows.
  */
 export async function runDailyAutomations(db: Db, orgId: string, nowMs = Date.now()): Promise<AutomationRun> {
   const now = new Date(nowMs);
   const org = await orgById(db, orgId);
+  await clearOldImportText(db, orgId, nowMs);
   const run: AutomationRun = { sent: 0, skippedNoConsent: 0, alreadySent: 0, byTemplate: {} };
   const tally = (template: string, r: "sent" | "skipped" | "duplicate") => {
     if (r === "sent") {

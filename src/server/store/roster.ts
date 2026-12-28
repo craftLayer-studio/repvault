@@ -9,7 +9,7 @@ import {
   type LeadStage,
 } from "@/domain";
 import type { Db } from "../db/client";
-import { checkIns, customers, memberships, riskActions, trialPasses } from "../db/schema";
+import { checkIns, consentRecords, customers, memberships, riskActions, trialPasses } from "../db/schema";
 import { consentState } from "./customers";
 import { notFound, StoreError } from "./errors";
 import { duesOf, summarize, toPeriod, type Membership, type MembershipSummary } from "./memberships";
@@ -20,6 +20,13 @@ export interface MemberRow {
   phone: string;
   accessToken: string;
   memberSince: number | null;
+  /** Set for people who came in with an import. */
+  importedAt: number | null;
+  memberCode: string | null;
+  batchLabel: string | null;
+  notes: string | null;
+  /** Imported and never asked: their first message must carry the privacy notice. */
+  needsNotice: boolean;
   membership: MembershipSummary | null;
   /** Everything the member owes, over current and expired memberships. */
   duesPaise: number;
@@ -53,6 +60,7 @@ export async function listMembers(db: Db, orgId: string, nowMs = Date.now()): Pr
     .from(checkIns)
     .where(eq(checkIns.orgId, orgId))
     .groupBy(checkIns.customerId);
+  const asked = new Set((await db.selectDistinct({ id: consentRecords.customerId }).from(consentRecords).where(eq(consentRecords.orgId, orgId))).map((r) => r.id));
   const lastBy = new Map(visits.map((v) => [v.customerId, v.last ? new Date(v.last).getTime() : null]));
   const byCustomer = new Map<string, Membership[]>();
   for (const m of ms) byCustomer.set(m.customerId, [...(byCustomer.get(m.customerId) ?? []), m]);
@@ -73,6 +81,11 @@ export async function listMembers(db: Db, orgId: string, nowMs = Date.now()): Pr
       phone: p.phone,
       accessToken: p.accessToken,
       memberSince: p.memberSince?.getTime() ?? null,
+      importedAt: p.importedAt?.getTime() ?? null,
+      memberCode: p.memberCode,
+      batchLabel: p.batchLabel,
+      notes: p.notes,
+      needsNotice: p.importedAt !== null && !asked.has(p.id),
       membership: summary,
       duesPaise: duesOf(mine),
       lastVisitAt: lastBy.get(p.id) ?? null,
@@ -157,7 +170,7 @@ export async function atRiskMembers(db: Db, orgId: string, nowMs = Date.now()): 
   const out: AtRiskRow[] = [];
   for (const m of members) {
     const mine = visits.filter((v) => v.customerId === m.id).map((v) => v.at.getTime());
-    const a = assessChurn({ memberSince: m.memberSince ?? m.membership!.startAt, checkIns: mine, now: nowMs });
+    const a = assessChurn({ memberSince: m.memberSince ?? m.membership!.startAt, importedAt: m.importedAt, checkIns: mine, now: nowMs });
     if (m.lastVisitAt && (a.lastVisitAt == null || m.lastVisitAt > a.lastVisitAt)) {
       a.lastVisitAt = m.lastVisitAt;
       a.daysSinceLastVisit = Math.floor((nowMs - m.lastVisitAt) / DAY_MS);

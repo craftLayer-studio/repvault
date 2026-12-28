@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { hasConsent, NOTICE_VERSION, purposeFor, type ConsentChannel, type ConsentPurpose } from "@/domain";
 import type { Db, Tx } from "../db/client";
 import { consentRecords, customers } from "../db/schema";
@@ -15,9 +15,9 @@ export async function customerById(db: Db | Tx, orgId: string, customerId: strin
   return c;
 }
 
-export async function customerByPhone(db: Db | Tx, orgId: string, phone: string): Promise<Customer | null> {
-  const [c] = await db.select().from(customers).where(and(eq(customers.orgId, orgId), eq(customers.phone, phone)));
-  return c ?? null;
+/** Everyone on one phone: a family can share it. Members come before walk-ins, then the order they were added. */
+export async function customersByPhone(db: Db | Tx, orgId: string, phone: string): Promise<Customer[]> {
+  return db.select().from(customers).where(and(eq(customers.orgId, orgId), eq(customers.phone, phone))).orderBy(desc(customers.kind), asc(customers.familyNo));
 }
 
 export async function customerByAccessToken(db: Db | Tx, token: string): Promise<Customer> {

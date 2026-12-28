@@ -40,7 +40,7 @@ export type MemberPageData = {
   renewsTo: number | null;
   duesPaise: number;
   duesUpi: string | null;
-  plans: { id: string; name: string; durationDays: number; totalPaise: number; gstPaise: number; upi: string }[];
+  plans: { id: string; name: string; length: string; totalPaise: number; gstPaise: number; upi: string }[];
   visitsLast30: number;
   attendance: AttendanceDay[];
   pt: { id: string; startsAt: number; status: string; trainer: string }[];
@@ -144,7 +144,7 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
             <ListItem
               key={p.id}
               label={p.name}
-              description={`${formatINR(p.totalPaise)} · ${p.durationDays} days`}
+              description={`${formatINR(p.totalPaise)} · ${p.length}`}
               endContent={
                 <HStack gap={2}>
                   <Button label="Pay by UPI" size="sm" variant="primary" href={p.upi} />
