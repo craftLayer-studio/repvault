@@ -68,13 +68,13 @@ Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Po
 
 | Path | What lives there |
 |---|---|
-| `src/domain/` | Pure business rules: memberships and freeze, churn rules, reminder schedule, consent, trials, PT slots and commission, money (paise, GST), plan prices, the deal of a sale, dues, paper numbers and tax split, phone (E.164), IST time, UPI links, message templates. No React, Next or I/O. Unit tests next to each file. |
+| `src/domain/` | Pure business rules: memberships and freeze, churn rules, reminder schedule, consent, trials, PT slots and commission, money (paise, GST), plan prices, the deal of a sale, dues, paper numbers and tax split, day close and the money report, phone (E.164), IST time, UPI links, message templates. No React, Next or I/O. Unit tests next to each file. |
 | `src/server/db/` | Drizzle schema, client (`getDb`: PGlite file DB or `DATABASE_URL`), demo seed. Migrations are in `drizzle/` (generated, committed). |
 | `src/server/store/` | Use cases and data access, each scoped by `org_id`. `store.test.ts` runs them against in-memory PGlite. |
 | `src/server/adapters/` | `messaging.ts` (simulated WhatsApp to the `outbox` table), `payments.ts` (UPI intent links). |
 | `src/server/` | `http.ts` (input parsing, JSON errors), `session.ts` (signed httpOnly staff cookie, `requireStaff`), `rate-limit.ts`, `pages.ts`, `qr.ts`. |
 | `src/app/api/` | Thin route handlers: `public/*` (QR pages, rate-limited, no login), `auth/*`, `staff/*`, `owner/*`, `demo/reset`, `demo/signin` (demo mode only: one tap into the demo gym by role). |
-| `src/app/` | Pages: `/` landing, `/demo`, `/c/[token]` check-in, `/t/[token]` trial, `/m/[token]` member page (opening it links the phone), `/r/[token]` one receipt or invoice, `/login`, `/desk`, `/desk/members/[id]`, `/owner`, `/owner/messages`, `/owner/settings`, `/owner/import`, `/owner/qr`, `/pt`. |
+| `src/app/` | Pages: `/` landing, `/demo`, `/c/[token]` check-in, `/t/[token]` trial, `/m/[token]` member page (opening it links the phone), `/r/[token]` one receipt or invoice, `/login`, `/desk`, `/desk/members/[id]`, `/desk/close`, `/owner`, `/owner/collections`, `/owner/messages`, `/owner/settings`, `/owner/import`, `/owner/qr`, `/pt`. |
 | `src/components/` | Client components built from Astryx templates (dashboard, login-card, centered-hero, contact-form, shell-top-nav). `PunchCard.tsx` draws attendance as a punch card (the visual signature). |
 
 ### Commands
@@ -93,8 +93,10 @@ Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Po
 - Dues belong to the person: `duesOf` / `customerDues` (`src/server/store/memberships.ts`) sum every membership, current or expired. `billDue` is the only formula. A membership without `due_on` (sold before that column) is due on its start date. A payment clears the oldest due first (`allocatePayment`).
 - One payment is one `payments` row and one receipt, made by `insertPayment` (`src/server/store/payments.ts`). `payment_allocations` says which memberships it paid. Older payments have no allocation rows: read `payments.membership_id` for them.
 - Papers are made by `issueDocument` (`src/server/store/documents.ts`) inside the transaction that saves the money, so a failed sale uses no number. Take the counter last: it is locked until the transaction ends. A paper keeps a snapshot of the gym, plan names and amounts; never build one from today's plan. "Tax invoice" and tax lines only when `chargesGst` says so.
-- Lock order for money: customer row (`lockCustomer`), then memberships, then the document counter. Check again after the lock.
-- `logAudit` (`src/server/store/audit.ts`) adds a line for a discount over the limit, a write-off and taking one back. Put ids, dates and amounts in it, never a name or phone. Nothing updates or deletes a line.
+- Lock order for money: customer row (`lockCustomer`), the payment, memberships, the staff row (`lockStaff`), then the document counter. Check again after the lock.
+- Money rows are never deleted. `cancelPayment` (`src/server/store/corrections.ts`) marks a wrong payment `cancelled` and makes the plans it paid due again; `refundPayment` adds a `refunds` row and leaves the payment and the dues alone. Any sum of collections must leave out `status = 'cancelled'` and take off refunds.
+- Day close (`src/server/store/day-close.ts`) is per staff member and per IST day. Every new way to enter money calls `holdOpenDay` for the person entering it, so nothing is added after the cash was counted. A saved count is never changed: reopening stamps `reopened_at`, and closing again adds a row. Cash refunds count against `refunds.paid_by`, the person whose drawer they came from.
+- `logAudit` (`src/server/store/audit.ts`) adds a line for a discount over the limit, a write-off and taking one back, a cancelled payment, a refund and a reopened day. Put ids, dates and amounts in it, never a name or phone. Nothing updates or deletes a line.
 - A phone number typed on a public page proves nothing. The reply is `SHOW_AT_DESK` for every number: no name, link, dues, cookie or check-in, and no hint whether it is known. Only opening `/m/<token>` links a phone (`src/server/member-cookie.ts`).
 - Check-in is refused for expired and frozen members (`checkInBlock`), at the QR and at the desk.
 - Times are `timestamptz` (UTC); membership days are IST calendar days (`endAt` = IST midnight of the last valid day).

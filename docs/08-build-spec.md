@@ -4,6 +4,7 @@
 >
 > - Slice 2, gym setup and member import: on branch `next`, needs migration 0001.
 > - Slice 3, sale, dues and receipts: on branch `next`, needs migration 0002. An accountant must approve the tax invoice layout before a GST-registered gym uses it.
+> - Slice 4, corrections and day close: on branch `next`, needs migration 0003. "Allow once" and sale changes write log lines when slices 1 and 5 add them.
 >
 > The other features are not built yet.
 
