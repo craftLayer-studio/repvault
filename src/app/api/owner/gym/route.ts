@@ -1,5 +1,5 @@
 import { getDb } from "@/server/db/client";
-import { assertSameOrigin, BadRequest, bool, handle, optStr, phone, readBody, str } from "@/server/http";
+import { assertSameOrigin, BadRequest, bool, handle, int, optStr, phone, readBody, str } from "@/server/http";
 import { requireStaff } from "@/server/session";
 import { updateGym } from "@/server/store/org";
 
@@ -19,6 +19,8 @@ export async function POST(request: Request) {
       gstRegistered: bool(body, "gstRegistered"),
       gstin: optStr(body, "gstin", 20) ?? null,
       receiptPrefix: optStr(body, "receiptPrefix", 10) ?? "",
+      deskDiscountBp: int(body, "deskDiscountBp", 0, 10_000),
+      serviceCode: str(body, "serviceCode", 8).trim(),
     });
     return { ok: true };
   });

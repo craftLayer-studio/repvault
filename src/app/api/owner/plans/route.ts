@@ -17,6 +17,7 @@ export async function POST(request: Request) {
       durationDays: body.durationDays == null ? null : int(body, "durationDays", 1, 730),
       finalPricePaise: int(body, "finalPricePaise", 100, 10_000_000),
       gstBp: int(body, "gstBp", 0, 1800),
+      admissionPaise: body.admissionPaise === undefined ? 0 : int(body, "admissionPaise", 0, 10_000_000),
       active: body.active === undefined ? true : bool(body, "active"),
     });
   });

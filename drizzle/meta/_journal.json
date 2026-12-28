@@ -15,6 +15,13 @@
       "when": 1798497378740,
       "tag": "0001_gym_setup_and_import",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798498609012,
+      "tag": "0002_sale_dues_receipts",
+      "breakpoints": true
     }
   ]
 }

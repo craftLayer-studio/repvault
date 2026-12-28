@@ -9,7 +9,7 @@ import { ORG_TABLES, resetDb, resetDemo, seedDemo } from "../db/seed";
 import { listMembers } from "./roster";
 import { orgById, updateGym, type GymDetails } from "./org";
 import { addStarterPlans, listPlans, savePlan } from "./plans";
-import { sellMembership } from "./memberships";
+import { sellMembership } from "./sales";
 import { setupSteps } from "./setup";
 import { realGym } from "./test-gym";
 
@@ -23,7 +23,7 @@ beforeEach(async () => {
   await resetDb(db);
 });
 
-const details = (over: Partial<GymDetails> = {}): GymDetails => ({ name: "Iron Gym", city: "Nagpur", address: "12 MG Road", upiVpa: "iron@okbank", whatsapp: "+919800000001", gstRegistered: false, gstin: null, receiptPrefix: "IRON", ...over });
+const details = (over: Partial<GymDetails> = {}): GymDetails => ({ name: "Iron Gym", city: "Nagpur", address: "12 MG Road", upiVpa: "iron@okbank", whatsapp: "+919800000001", gstRegistered: false, gstin: null, receiptPrefix: "IRON", deskDiscountBp: 1000, serviceCode: "999723", ...over });
 const newPerson = (name: string, phone = "+919811122233") => ({ name, phone, consentService: true, consentMarketing: false });
 
 describe("gym details", () => {
@@ -69,7 +69,7 @@ describe("plans", () => {
   it("run for calendar months when sold", async () => {
     const { org } = await realGym(db);
     const plan = await savePlan(db, org, { name: "Monthly", durationMonths: 1, durationDays: null, finalPricePaise: 100000, gstBp: 500, active: true });
-    const r = await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, paidPaise: 0, mode: "cash" }, NOW);
+    const r = await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, payments: [] }, NOW);
     expect([istDateKey(r.membership.startAt), istDateKey(r.membership.endAt)]).toEqual(["2027-01-15", "2027-02-14"]);
   });
 
@@ -94,7 +94,7 @@ describe("a gym that is not registered for GST", () => {
     const { org } = await realGym(db);
     await updateGym(db, org.id, details({ gstRegistered: false }));
     const plan = await savePlan(db, org, { name: "Monthly", durationMonths: 1, durationDays: null, finalPricePaise: 100000, gstBp: 500, active: true });
-    const r = await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, paidPaise: 100000, mode: "cash" }, NOW);
+    const r = await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, payments: [{ mode: "cash", amountPaise: 100000 }] }, NOW);
     expect(r.membership).toMatchObject({ totalPaise: 100000, paidPaise: 100000, duesPaise: 0 });
     for (const m of await db.select().from(outbox)) expect(m.body).not.toMatch(/GST|tax/i);
   });
@@ -104,7 +104,7 @@ describe("a family on one phone", () => {
   const sale = async () => {
     const { org } = await realGym(db);
     const plan = await savePlan(db, org, { name: "Monthly", durationMonths: 1, durationDays: null, finalPricePaise: 100000, gstBp: 500, active: true });
-    return { org, base: { orgId: org.id, planId: plan.id, paidPaise: 0, mode: "cash" as const } };
+    return { org, base: { orgId: org.id, planId: plan.id, payments: [] } };
   };
 
   it("is never sold to by mistake: a new name on a known number is asked about first", async () => {
@@ -136,7 +136,7 @@ describe("setup steps", () => {
     await addStarterPlans(db, org, 100000);
     expect(await done()).toEqual(["gym", "plans"]);
     const [plan] = await listPlans(db, org.id);
-    await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, paidPaise: 100000, mode: "cash", staffId: "stf_x" }, NOW);
+    await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, payments: [{ mode: "cash", amountPaise: 100000 }], staffId: "stf_x" }, NOW);
     expect(await done()).toEqual(["gym", "plans", "members", "payment"]);
   });
 });
@@ -152,7 +152,7 @@ describe("demo reset", () => {
     await seedDemo(db, NOW);
     const { org } = await realGym(db);
     const plan = await savePlan(db, org, { name: "Monthly", durationMonths: 1, durationDays: null, finalPricePaise: 100000, gstBp: 500, active: true });
-    await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, paidPaise: 100000, mode: "cash" }, NOW);
+    await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, payments: [{ mode: "cash", amountPaise: 100000 }] }, NOW);
     await Promise.all([resetDemo(db, NOW), resetDemo(db, NOW)]);
     expect((await listMembers(db, org.id, NOW)).map((m) => m.name)).toEqual(["Asha Rao"]);
     expect(await db.select().from(plans).where(eq(plans.orgId, org.id))).toHaveLength(1);

@@ -1,4 +1,4 @@
-import { normalizeIndianPhone } from "@/domain";
+import { normalizeIndianPhone, parseIstDateKey } from "@/domain";
 import { StoreError } from "./store/errors";
 
 /** Run a store call and turn the result or a StoreError into a JSON response. */
@@ -69,6 +69,15 @@ export function int(body: Record<string, unknown>, key: string, min: number, max
   const v = body[key];
   if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new BadRequest(`${key} must be a whole number from ${min} to ${max}`);
   return v;
+}
+
+/** A calendar day sent as YYYY-MM-DD, as IST midnight. */
+export function optDay(body: Record<string, unknown>, key: string): number | undefined {
+  const v = optStr(body, key, 10);
+  if (v === undefined) return undefined;
+  const day = parseIstDateKey(v);
+  if (day === null) throw new BadRequest(`${key} must be a date like 2027-01-05`);
+  return day;
 }
 
 export function phone(body: Record<string, unknown>, key = "phone"): string {

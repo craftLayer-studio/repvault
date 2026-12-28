@@ -1,5 +1,6 @@
 import { isValidGstin } from "./gym";
 import { addGst, assertPaise, type Paise } from "./money";
+import { saleTotal } from "./sale";
 
 /** What decides whether a gym charges GST. `gstRegistered` is null until the owner answers the question. */
 export interface GstStatus {
@@ -28,4 +29,18 @@ export function splitGst(total: Paise, rateBp: number): { base: Paise; gst: Pais
 export function planPrice(org: GstStatus, plan: { pricePaise: Paise; finalPricePaise?: Paise | null; gstBp: number }): { base: Paise; gst: Paise; total: Paise } {
   const rate = chargesGst(org) ? plan.gstBp : 0;
   return plan.finalPricePaise == null ? addGst(plan.pricePaise, rate) : splitGst(plan.finalPricePaise, rate);
+}
+
+/**
+ * The bill of one sale. GST is worked out on what is really charged, after the discount and with the
+ * joining fee, and is inside the total.
+ */
+export function saleBill(
+  org: GstStatus,
+  plan: { pricePaise: Paise; finalPricePaise?: Paise | null; gstBp: number },
+  deal: { discountPaise: Paise; admissionPaise: Paise },
+): { plan: Paise; total: Paise; base: Paise; gst: Paise; gstBp: number } {
+  const price = planPrice(org, plan).total;
+  const gstBp = chargesGst(org) ? plan.gstBp : 0;
+  return { plan: price, gstBp, ...splitGst(saleTotal(price, deal), gstBp) };
 }

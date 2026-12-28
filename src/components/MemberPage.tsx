@@ -39,8 +39,12 @@ export type MemberPageData = {
   demoCheckinPath: string | null;
   renewsTo: number | null;
   duesPaise: number;
+  /** Oldest day something was or is due. */
+  dueDay: number | null;
   duesUpi: string | null;
-  plans: { id: string; name: string; length: string; totalPaise: number; gstPaise: number; upi: string }[];
+  papers: { id: string; title: string; number: string; link: string; totalPaise: number; issuedAt: number; isCancelled: boolean }[];
+  /** `totalPaise` has the joining fee in it when this would be the person's first plan. */
+  plans: { id: string; name: string; length: string; totalPaise: number; gstPaise: number; joiningFeePaise: number; upi: string }[];
   visitsLast30: number;
   attendance: AttendanceDay[];
   pt: { id: string; startsAt: number; status: string; trainer: string }[];
@@ -114,7 +118,7 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
               <MetadataListItem label={m.status === "expired" ? "Ended on" : "Valid till"}>{formatDateIST(data.renewsTo ?? m.endAt)}</MetadataListItem>
               {m.status !== "expired" && <MetadataListItem label="Days left">{String(m.daysToExpiry)}</MetadataListItem>}
               {m.frozenUntil && <MetadataListItem label="Back from freeze on">{formatDateIST(m.frozenUntil)}</MetadataListItem>}
-              {data.duesPaise > 0 && <MetadataListItem label="Balance due">{formatINR(data.duesPaise)}</MetadataListItem>}
+              {data.duesPaise > 0 && <MetadataListItem label="Balance due">{`${formatINR(data.duesPaise)}${data.dueDay ? `, by ${formatDateIST(data.dueDay)}` : ""}`}</MetadataListItem>}
             </MetadataList>
             <VStack gap={2}>
               <Text type="label">Your last four weeks</Text>
@@ -144,7 +148,7 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
             <ListItem
               key={p.id}
               label={p.name}
-              description={`${formatINR(p.totalPaise)} · ${p.length}`}
+              description={`${formatINR(p.totalPaise)} · ${p.length}${p.joiningFeePaise > 0 ? ` · joining fee of ${formatINR(p.joiningFeePaise)} inside` : ""}`}
               endContent={
                 <HStack gap={2}>
                   <Button label="Pay by UPI" size="sm" variant="primary" href={p.upi} />
@@ -157,6 +161,17 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
           ))}
         </List>
       </VStack>
+
+      {data.papers.length > 0 && (
+        <VStack gap={3}>
+          <Heading level={2}>Your receipts</Heading>
+          <List hasDividers>
+            {data.papers.map((p) => (
+              <ListItem key={p.id} label={`${p.title} ${p.number}`} description={`${formatINR(p.totalPaise)} · ${formatDateIST(p.issuedAt)}${p.isCancelled ? " · Cancelled" : ""}`} endContent={<Button label="Open" size="sm" href={p.link} />} />
+            ))}
+          </List>
+        </VStack>
+      )}
 
       {data.member.kind === "member" && data.trainers.length > 0 && <PtBooking token={token} data={data} onBooked={(t) => act(async () => undefined, t)} />}
 

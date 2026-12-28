@@ -100,7 +100,10 @@ export function OwnerDashboard({ d }: { d: DashboardData }) {
           <Stat label="Active members" value={String(d.activeMembers)} note={`${d.recentlyExpired} expired in 30 days`} />
           <Stat label="Revenue this month" value={formatINR(d.revenue.month)} change={d.revenue.change} note={`${formatINR(d.revenue.today)} today`} />
           <Stat label="Check-ins today" value={String(d.attendance.today)} change={d.attendance.change} note={`${d.attendance.thisWeek} this week, ${d.attendance.lastWeek} last`} />
-          <Stat label="Dues outstanding" value={formatINR(d.duesTotal)} note="Current and expired members" />
+          <VStack gap={1}>
+            <Stat label="Dues outstanding" value={formatINR(d.duesTotal)} note="Current and expired members" />
+            {d.duesTotal > 0 && <Link href="/desk?tab=dues">See who owes</Link>}
+          </VStack>
         </Grid>
       </Card>
 

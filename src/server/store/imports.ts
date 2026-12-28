@@ -129,7 +129,7 @@ async function touchedSince(tx: Tx, orgId: string, ids: readonly string[]): Prom
       for (const r of await tx.selectDistinct({ id: table.customerId }).from(table).where(and(eq(table.orgId, orgId), inArray(table.customerId, part)))) touched.add(r.id);
     }
     const ms = await tx.select().from(memberships).where(and(eq(memberships.orgId, orgId), inArray(memberships.customerId, part))).for("update");
-    for (const m of ms) if (!m.isOpening || m.frozenFrom !== null) touched.add(m.customerId);
+    for (const m of ms) if (!m.isOpening || m.frozenFrom !== null || m.writtenOffPaise > 0) touched.add(m.customerId);
   }
   return touched;
 }

@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { desc, eq } from "drizzle-orm";
 import { DAY_MS, HOUR_MS, planPrice, reminderStage, startOfDayIST } from "@/domain";
 import { createMemoryDb, type Db } from "../db/client";
-import { checkIns, customers, memberships, orgs, outbox, payments, plans, staff } from "../db/schema";
+import { checkIns, customers, memberships, orgs, outbox, paymentAllocations, payments, plans, staff } from "../db/schema";
 import { resetDb, seedDemo, DEMO } from "../db/seed";
 import { demoStaffSession, requestOtp, verifyOtp } from "./auth";
 import { runDailyAutomations, nudgeAtRisk, listOutbox } from "./automations";
@@ -10,7 +10,9 @@ import { deskCheckIn, punchCards, selfCheckIn, todayAttendance } from "./checkin
 import { consentState } from "./customers";
 import { ownerDashboard } from "./dashboard";
 import { eraseCustomer, exportCustomer, memberPage, memberSetConsent } from "./member-page";
-import { freezeMembership, recordPayment, sellMembership, simulateMemberPayment } from "./memberships";
+import { freezeMembership } from "./memberships";
+import { recordPayment } from "./payments";
+import { sellMembership, simulateMemberPayment } from "./sales";
 import { bookPt, commissionReport, freeSlots, memberBookPt, setPtStatus } from "./pt";
 import { atRiskMembers, listLeads, listMembers, moveLead } from "./roster";
 import { claimTrial } from "./trials";
@@ -140,7 +142,7 @@ describe("entrance QR check-in", () => {
 
   it("keeps a frozen member out after an early renewal too", async () => {
     const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expiring" && x.membership.daysToExpiry === 3)!;
-    await sellMembership(db, { orgId, customerId: m.id, planId: (await monthly()).id, paidPaise: 0, mode: "upi" }, NOW);
+    await sellMembership(db, { orgId, customerId: m.id, planId: (await monthly()).id, payments: [] }, NOW);
     await freezeMembership(db, orgId, m.membership!.id, 5, NOW);
     expect((await deskCheckIn(db, orgId, m.id, NOW)).result).toBe("frozen");
   });
@@ -154,14 +156,14 @@ describe("entrance QR check-in", () => {
 });
 
 describe("memberships, payments and dues", () => {
-  it("converts a lead into a member with server-side pricing and an invoice", async () => {
+  it("converts a lead into a member with server-side pricing, the joining fee and a receipt", async () => {
     await claimTrial(db, { trialToken: org.trialToken, name: "Rohit Kumar", phone: "+919000011111", consentService: true, consentMarketing: false }, NOW);
     const lead = (await listLeads(db, orgId)).find((l) => l.phone === "+919000011111")!;
     const plan = await monthly();
-    const total = planPrice(org, plan).total;
-    await expect(sellMembership(db, { orgId, customerId: lead.id, planId: plan.id, paidPaise: total + 1, mode: "cash" }, NOW)).rejects.toThrow();
-    const r = await sellMembership(db, { orgId, customerId: lead.id, planId: plan.id, paidPaise: 100000, mode: "cash" }, NOW);
-    expect(r.invoiceNo).toMatch(/^RV-2026-\d{6}$/);
+    const total = planPrice(org, plan).total + 50000;
+    await expect(sellMembership(db, { orgId, customerId: lead.id, planId: plan.id, payments: [{ mode: "cash", amountPaise: total + 1 }] }, NOW)).rejects.toThrow();
+    const r = await sellMembership(db, { orgId, customerId: lead.id, planId: plan.id, payments: [{ mode: "cash", amountPaise: 100000 }] }, NOW);
+    expect(r.papers.map((p) => [p.title, p.number])).toEqual([["Receipt", expect.stringMatching(/^KFF2627-\d{6}$/)]]);
     expect(r.membership.duesPaise).toBe(total - 100000);
     expect(r.membership.daysToExpiry).toBe(29);
     const [c] = await db.select().from(customers).where(eq(customers.id, lead.id));
@@ -177,7 +179,7 @@ describe("memberships, payments and dues", () => {
     const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expiring" && x.membership.daysToExpiry === 3)!;
     const before = m.membership!.endAt;
     const plan = await monthly();
-    const r = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, paidPaise: planPrice(org, plan).total, mode: "upi" }, NOW);
+    const r = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, payments: [{ mode: "upi", amountPaise: planPrice(org, plan).total }] }, NOW);
     expect(r.isRenewal).toBe(true);
     expect(r.membership.startAt).toBe(before + DAY_MS);
     const after = (await listMembers(db, orgId, NOW)).find((x) => x.id === m.id)!;
@@ -190,7 +192,7 @@ describe("memberships, payments and dues", () => {
 
   it("treats the same plan sold twice within seconds as a second tap", async () => {
     const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expired")!;
-    const sale = { orgId, customerId: m.id, planId: (await monthly()).id, paidPaise: 0, mode: "cash" as const };
+    const sale = { orgId, customerId: m.id, planId: (await monthly()).id, payments: [] };
     const taps = await Promise.allSettled([sellMembership(db, sale, NOW), sellMembership(db, sale, NOW + 400)]);
     expect(taps.map((t) => t.status).sort()).toEqual(["fulfilled", "rejected"]);
     await expect(sellMembership(db, sale, NOW + 5_000)).rejects.toThrow(/a moment ago/);
@@ -220,7 +222,7 @@ describe("GST", () => {
   const quotes = async (at: number) => {
     const plan = await monthly();
     const [m, other] = (await listMembers(db, orgId, at)).filter((x) => x.membership?.planId === plan.id && x.membership.status === "expired");
-    const sale = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, paidPaise: 0, mode: "cash" }, at);
+    const sale = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, payments: [] }, at);
     const page = await memberPage(db, other.accessToken, at);
     await simulateMemberPayment(db, other.accessToken, plan.id, at);
     const [renewal] = await db.select().from(payments).where(eq(payments.customerId, other.id)).orderBy(desc(payments.paidAt)).limit(1);
@@ -263,7 +265,7 @@ describe("dues over every membership", () => {
     await db.update(memberships).set({ paidPaise: old.totalPaise - 50000 }).where(eq(memberships.id, old.id));
     const plan = await monthly();
     const total = planPrice(org, plan).total;
-    const sale = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, paidPaise: total - 100000, mode: "cash" }, NOW);
+    const sale = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, payments: [{ mode: "cash", amountPaise: total - 100000 }] }, NOW);
     return { id: m.id, phone: m.phone, accessToken: m.accessToken, old: old.id, current: sale.membership.id };
   }
   const dueOn = async (membershipId: string) => {
@@ -280,16 +282,17 @@ describe("dues over every membership", () => {
     expect(await deskCheckIn(db, orgId, m.id, NOW)).toMatchObject({ duesPaise: 150000 });
   });
 
-  it("clears the oldest due first, one numbered payment row per membership", async () => {
+  it("clears the oldest due first, with one payment, one receipt and the split kept", async () => {
     const m = await memberWithTwoDues();
     const before = (await db.select().from(payments).where(eq(payments.customerId, m.id))).length;
     const r = await recordPayment(db, { orgId, customerId: m.id, amountPaise: 120000, mode: "upi", staffId: "stf_x" }, NOW + 1000);
     expect(r.duesPaise).toBe(30000);
     expect([await dueOn(m.old), await dueOn(m.current)]).toEqual([0, 30000]);
     const rows = (await db.select().from(payments).where(eq(payments.customerId, m.id)).orderBy(payments.invoiceNo)).slice(before);
-    expect(rows.map((p) => [p.membershipId, p.amountPaise])).toEqual([[m.old, 50000], [m.current, 70000]]);
-    expect(rows.map((p) => p.invoiceNo)).toEqual(r.invoiceNos);
-    expect(new Set(r.invoiceNos).size).toBe(2);
+    expect(rows.map((p) => [p.membershipId, p.amountPaise])).toEqual([[null, 120000]]);
+    expect(rows.map((p) => p.invoiceNo)).toEqual(r.papers.map((p) => p.number));
+    const split = await db.select().from(paymentAllocations).where(eq(paymentAllocations.paymentId, rows[0].id));
+    expect(split.map((a) => [a.membershipId, a.amountPaise]).sort()).toEqual([[m.old, 50000], [m.current, 70000]].sort());
   });
 
   it("refuses to take more than is owed, and records nothing", async () => {

@@ -31,13 +31,15 @@ export type PlanRow = {
   /** GST inside the total; 0 when the gym charges none. */
   gstPaise: number;
   gstBp: number;
+  /** Joining fee, charged once per person. */
+  admissionPaise: number;
   active: boolean;
 };
 
 type Run = ReturnType<typeof useAction>["run"];
-type Draft = { id?: string; name: string; unit: "months" | "days"; length: number; price: number; gstBp: number; active: boolean };
+type Draft = { id?: string; name: string; unit: "months" | "days"; length: number; price: number; gstBp: number; admission: number; active: boolean };
 
-const NEW_PLAN: Draft = { name: "", unit: "months", length: 1, price: 1500, gstBp: DEFAULT_GST_BP, active: true };
+const NEW_PLAN: Draft = { name: "", unit: "months", length: 1, price: 1500, gstBp: DEFAULT_GST_BP, admission: 0, active: true };
 const LONGEST = { months: 24, days: 730 };
 
 export function PlansPanel({ plans, hasGst }: { plans: PlanRow[]; hasGst: boolean }) {
@@ -59,7 +61,7 @@ export function PlansPanel({ plans, hasGst }: { plans: PlanRow[]; hasGst: boolea
           columns={[
             { key: "name", header: "Plan" },
             { key: "length", header: "Length" },
-            { key: "totalPaise", header: "Member pays", renderCell: (p) => `${formatINR(p.totalPaise)}${p.gstPaise > 0 ? ` (GST ${formatINR(p.gstPaise)} inside)` : ""}` },
+            { key: "totalPaise", header: "Member pays", renderCell: (p) => `${formatINR(p.totalPaise)}${p.gstPaise > 0 ? ` (GST ${formatINR(p.gstPaise)} inside)` : ""}${p.admissionPaise > 0 ? `, and ${formatINR(p.admissionPaise)} joining fee the first time` : ""}` },
             { key: "active", header: "Status", renderCell: (p) => (p.active ? <Badge label="On sale" variant="success" /> : <Badge label="Hidden" />) },
             {
               key: "id",
@@ -68,7 +70,7 @@ export function PlansPanel({ plans, hasGst }: { plans: PlanRow[]; hasGst: boolea
                 <Button
                   label="Edit"
                   size="sm"
-                  onClick={() => setDraft({ id: p.id, name: p.name, unit: p.durationMonths === null ? "days" : "months", length: p.durationMonths ?? p.durationDays, price: p.totalPaise / 100, gstBp: p.gstBp, active: p.active })}
+                  onClick={() => setDraft({ id: p.id, name: p.name, unit: p.durationMonths === null ? "days" : "months", length: p.durationMonths ?? p.durationDays, price: p.totalPaise / 100, gstBp: p.gstBp, admission: p.admissionPaise / 100, active: p.active })}
                 />
               ),
             },
@@ -90,6 +92,7 @@ function PlanForm({ start, hasGst, run, onDone }: { start: Draft; hasGst: boolea
         <Grid columns={{ minWidth: 200, repeat: "fit" }} gap={3}>
           <TextInput label="Name" placeholder="3 months" value={draft.name} onChange={(v) => setDraft({ ...draft, name: v })} />
           <NumberInput label="Final price" description="What the member pays." units="₹" value={draft.price} onChange={(v) => setDraft({ ...draft, price: v })} min={1} max={100000} />
+          <NumberInput label="Joining fee" description="Once per person, with their first plan. 0 for none." units="₹" value={draft.admission} onChange={(v) => setDraft({ ...draft, admission: v })} min={0} max={100000} />
           <NumberInput label="Length" value={draft.length} onChange={(v) => setDraft({ ...draft, length: v })} min={1} max={LONGEST[draft.unit]} isIntegerOnly />
           <SegmentedControl label="Counted in" value={draft.unit} onChange={(unit) => setDraft({ ...draft, unit: unit as Draft["unit"] })}>
             <SegmentedControlItem value="months" label="Months" />
@@ -109,7 +112,7 @@ function PlanForm({ start, hasGst, run, onDone }: { start: Draft; hasGst: boolea
             isDisabled={!draft.name.trim() || !(draft.price > 0) || !(draft.length > 0)}
             clickAction={async () => {
               const length = draft.unit === "months" ? { durationMonths: draft.length } : { durationDays: draft.length };
-              const r = await run(() => post("/api/owner/plans", { id: draft.id, name: draft.name, ...length, finalPricePaise: pricePaise, gstBp: draft.gstBp, active: draft.active }), "Plan saved");
+              const r = await run(() => post("/api/owner/plans", { id: draft.id, name: draft.name, ...length, finalPricePaise: pricePaise, gstBp: draft.gstBp, admissionPaise: Math.round((draft.admission || 0) * 100), active: draft.active }), "Plan saved");
               if (r) onDone();
             }}
           />

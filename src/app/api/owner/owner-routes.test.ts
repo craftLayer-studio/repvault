@@ -41,9 +41,9 @@ const row = (rowNo: number, name: string, phone: string) => ({ rowNo, cells: { n
 
 describe("owner setup routes", () => {
   it("save the gym and a plan at the final price", async () => {
-    const details = { name: "Iron Gym", city: "Nagpur", address: "12 Ring Road", upiVpa: "iron@okbank", whatsapp: "98000 00001", gstRegistered: false, receiptPrefix: "iron" };
+    const details = { name: "Iron Gym", city: "Nagpur", address: "12 Ring Road", upiVpa: "iron@okbank", whatsapp: "98000 00001", gstRegistered: false, receiptPrefix: "iron", deskDiscountBp: 500, serviceCode: "999723" };
     expect((await read(await saveGym(request(details)))).status).toBe(200);
-    expect(await orgById(db, gym.org.id)).toMatchObject({ address: "12 Ring Road", gstRegistered: false, receiptPrefix: "IRON" });
+    expect(await orgById(db, gym.org.id)).toMatchObject({ address: "12 Ring Road", gstRegistered: false, receiptPrefix: "IRON", deskDiscountBp: 500 });
     expect((await read(await savePlanRoute(request(plan)))).status).toBe(200);
     expect((await listPlans(db, gym.org.id))[0]).toMatchObject({ durationMonths: 1, finalPricePaise: 160000 });
   });

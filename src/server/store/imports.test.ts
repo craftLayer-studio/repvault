@@ -10,7 +10,8 @@ import { consentState } from "./customers";
 import { ownerDashboard } from "./dashboard";
 import { clearOldImportText, importMembers, listImports, previewImport, rowsToFixCsv, undoImport } from "./imports";
 import { eraseCustomer, memberSetConsent } from "./member-page";
-import { recordPayment, sellMembership } from "./memberships";
+import { recordPayment } from "./payments";
+import { sellMembership } from "./sales";
 import type { Org } from "./org";
 import { savePlan } from "./plans";
 import { atRiskMembers, listMembers } from "./roster";
@@ -129,7 +130,7 @@ describe("importing members", () => {
     expect(rest).toEqual([]);
     expect(old.active).toBe(false);
     expect((await person("Neha Verma")).membership!.planName).toBe("Gold");
-    await expect(sellMembership(db, { orgId: org.id, customerId: (await person("Neha Verma")).id, planId: old.id, paidPaise: 0, mode: "cash" }, NOW)).rejects.toThrow(/no longer on sale/);
+    await expect(sellMembership(db, { orgId: org.id, customerId: (await person("Neha Verma")).id, planId: old.id, payments: [] }, NOW)).rejects.toThrow(/no longer on sale/);
   });
 
   it("previews without saving anything", async () => {
@@ -157,7 +158,7 @@ describe("undoing an import", () => {
     const { batchId } = await save([...three(), ...list("Asha Rao\t9876543213\tMonthly\t05/01/2027\t\t")]);
     await deskCheckIn(db, org.id, (await person("Rahul Sharma")).id, NOW + HOUR_MS);
     const [plan] = await db.select().from(plans).where(eq(plans.orgId, org.id));
-    await sellMembership(db, { orgId: org.id, customerId: (await person("Kiran Rao")).id, planId: plan.id, paidPaise: 0, mode: "cash" }, NOW + HOUR_MS);
+    await sellMembership(db, { orgId: org.id, customerId: (await person("Kiran Rao")).id, planId: plan.id, payments: [] }, NOW + HOUR_MS);
     await memberSetConsent(db, (await person("Asha Rao")).accessToken, "service", true, NOW + HOUR_MS);
     const r = await undoImport(db, { orgId: org.id, batchId }, NOW + 2 * HOUR_MS);
     expect(r.removed).toBe(1);

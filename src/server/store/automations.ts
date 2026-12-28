@@ -22,6 +22,7 @@ import { clearOldImportText } from "./imports";
 import { memberLink } from "./memberships";
 import { orgById } from "./org";
 import { listPlans } from "./plans";
+import { quotePlan } from "./sales";
 import { listMembers } from "./roster";
 
 /** `sent` counts messages written to the outbox; the adapter is simulated, so none left the app. */
@@ -41,7 +42,7 @@ function weekKey(nowMs: number): string {
 
 /**
  * Daily automation (run by a cron in production; a button in the demo):
- * renewal reminders T-7/T-3/T-0/T+3, win-back T+10, weekly dues reminders, and a next-day
+ * renewal reminders T-7/T-3/T-0/T+3, win-back T+10, weekly dues reminders from the due date on, and a next-day
  * offer to trial leads. Each message has a dedupe key so re-running is safe.
  * It also clears the text of old import rows.
  */
@@ -85,7 +86,7 @@ export async function runDailyAutomations(db: Db, orgId: string, nowMs = Date.no
       );
       tally(template, r);
     }
-    if (m.duesPaise > 0) {
+    if (m.dueDay !== null && m.dueDay <= nowMs) {
       const r = await messageCustomer(
         db,
         org,
@@ -114,7 +115,7 @@ export async function runDailyAutomations(db: Db, orgId: string, nowMs = Date.no
         {
           template: "trial_followup",
           category: "marketing",
-          body: trialFollowupText({ name: c.name, gym: org.name, plan: cheapest.name, amount: planPrice(org, cheapest).total, link: memberLink(c) }),
+          body: trialFollowupText({ name: c.name, gym: org.name, plan: cheapest.name, amount: quotePlan(org, cheapest, null).total, link: memberLink(c) }),
           dedupeKey: `trial_followup:${passId}`,
         },
         now,

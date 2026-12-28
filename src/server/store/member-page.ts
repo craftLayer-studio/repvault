@@ -1,12 +1,14 @@
 import { and, asc, eq, gte, inArray, isNotNull } from "drizzle-orm";
-import { attendanceDays, daysToExpiry, membershipStatus, OUTBOX_STATUS_TEXT, planLengthText, planPrice, readImportPhone, startOfDayIST, type ConsentPurpose } from "@/domain";
+import { attendanceDays, daysToExpiry, membershipStatus, oldestDueDay, OUTBOX_STATUS_TEXT, planLengthText, readImportPhone, startOfDayIST, type ConsentPurpose } from "@/domain";
 import type { Db } from "../db/client";
-import { checkIns, customers, ptSessions, staff } from "../db/schema";
+import { checkIns, customers, memberships, ptSessions, staff } from "../db/schema";
 import { consentState, customerByAccessToken, recordConsent } from "./customers";
-import { currentMembership, customerDues, latestMembership, summarize, toPeriod, upiLink } from "./memberships";
+import { listPapers } from "./documents";
+import { currentMembership, duesOf, latestMembership, summarize, toBill, toPeriod, upiLink } from "./memberships";
 import { orgById } from "./org";
 import { listPlans } from "./plans";
 import { listTrainers } from "./pt";
+import { quotePlan } from "./sales";
 
 /** Everything the member's own page (/m/<token>) shows. No login: the token is the key. */
 export async function memberPage(db: Db, accessToken: string, nowMs = Date.now()) {
@@ -23,10 +25,11 @@ export async function memberPage(db: Db, accessToken: string, nowMs = Date.now()
     summary.daysToExpiry = daysToExpiry(combined, nowMs);
   }
   const plans = (await listPlans(db, org.id)).map((p) => {
-    const { gst, total } = planPrice(org, p);
-    return { id: p.id, name: p.name, length: planLengthText(p), totalPaise: total, gstPaise: gst, upi: upiLink(org, total, `${p.name} - ${c.name}`.slice(0, 80), c.id.slice(-12)) };
+    const { gst, total } = quotePlan(org, p, latest);
+    return { id: p.id, name: p.name, length: planLengthText(p), totalPaise: total, gstPaise: gst, joiningFeePaise: latest ? 0 : p.admissionPaise, upi: upiLink(org, total, `${p.name} - ${c.name}`.slice(0, 80), c.id.slice(-12)) };
   });
-  const duesPaise = await customerDues(db, org.id, c.id);
+  const mine = await db.select().from(memberships).where(and(eq(memberships.orgId, org.id), eq(memberships.customerId, c.id)));
+  const duesPaise = duesOf(mine);
   const duesUpi = duesPaise > 0 ? upiLink(org, duesPaise, `Dues - ${c.name}`.slice(0, 80), c.id.slice(-12)) : null;
   const visits = await db
     .select({ at: checkIns.at })
@@ -46,7 +49,9 @@ export async function memberPage(db: Db, accessToken: string, nowMs = Date.now()
     membership: summary,
     renewsTo,
     duesPaise,
+    dueDay: oldestDueDay(mine.map(toBill)),
     duesUpi,
+    papers: (await listPapers(db, org.id, c.id)).slice(0, 10).map((p) => ({ id: p.id, title: p.title, number: p.number, link: p.link, totalPaise: p.totalPaise, issuedAt: p.issuedAt, isCancelled: p.isCancelled })),
     plans,
     visitsLast30: visits.length,
     attendance: attendanceDays(visits.map((v) => v.at.getTime()), nowMs, 28),
@@ -65,7 +70,7 @@ export async function memberSetConsent(db: Db, accessToken: string, purpose: Con
 
 /** DPDP: export everything held about one customer. */
 export async function exportCustomer(db: Db, orgId: string, customerId: string) {
-  const { consentRecords, memberships, payments, outbox, trialPasses } = await import("../db/schema");
+  const { consentRecords, documents, payments, outbox, trialPasses } = await import("../db/schema");
   const [c] = await db.select().from(customers).where(and(eq(customers.orgId, orgId), eq(customers.id, customerId)));
   if (!c) return null;
   const where = <T extends { orgId: unknown; customerId: unknown }>(t: T) => and(eq(t.orgId as never, orgId), eq(t.customerId as never, customerId));
@@ -75,6 +80,7 @@ export async function exportCustomer(db: Db, orgId: string, customerId: string) 
     consents: await db.select().from(consentRecords).where(where(consentRecords)),
     memberships: await db.select().from(memberships).where(where(memberships)),
     payments: await db.select().from(payments).where(where(payments)),
+    papers: (await db.select().from(documents).where(where(documents))).map((d) => ({ ...d, publicToken: undefined })),
     checkIns: await db.select().from(checkIns).where(where(checkIns)),
     trialPasses: await db.select().from(trialPasses).where(where(trialPasses)),
     messages: (await db.select().from(outbox).where(where(outbox))).map((m) => ({ ...m, status: OUTBOX_STATUS_TEXT[m.status] })),
@@ -96,6 +102,8 @@ export async function eraseCustomer(db: Db, orgId: string, customerId: string, n
       .update(customers)
       .set({ name: "Erased member", phone: `erased:${c.id}`, goal: null, memberCode: null, batchLabel: null, notes: null, accessToken: newToken() })
       .where(eq(customers.id, c.id));
+    // Staff type the reason freely, so it can name someone.
+    await tx.update(memberships).set({ discountReason: null }).where(and(eq(memberships.orgId, orgId), eq(memberships.customerId, c.id)));
     await tx.update(outbox).set({ toAddress: "erased", body: "[erased on request]" }).where(and(eq(outbox.orgId, orgId), eq(outbox.customerId, c.id)));
     // Rows of an import that failed are kept to be fixed; the ones with this number are about this person.
     const leftover = await tx.select({ id: importRows.id, raw: importRows.raw }).from(importRows).where(and(eq(importRows.orgId, orgId), isNotNull(importRows.raw)));

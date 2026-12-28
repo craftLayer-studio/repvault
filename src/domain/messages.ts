@@ -50,8 +50,24 @@ export function trialPassText(p: { name: string; gym: string; code: string; vali
   return `Hi ${first(p.name)}, your free trial pass at ${p.gym} is ready. Pass code ${p.code}, valid till ${formatDateIST(p.validUntil - 1)}. Show this at the desk. Reply STOP to opt out.`;
 }
 
-export function welcomeText(p: { name: string; gym: string; plan: string; endAt: number; link: string }): string {
-  return `Welcome to ${p.gym}, ${first(p.name)}! Your ${p.plan} membership runs till ${formatDateIST(p.endAt)}. Open your page once on this phone, then scan the entrance QR to check in with one tap: ${p.link}`;
+/** A paper the member can open on their phone. */
+export interface PaperLink {
+  title: string;
+  number: string;
+  link: string;
+}
+
+/** "Receipt IRON2627-000123: https://..." for each paper. */
+export const paperText = (papers: readonly PaperLink[]): string => papers.map((p) => `${p.title} ${p.number}: ${p.link}`).join(" ");
+
+/** What staff send when a member asks for their papers again. */
+export function sharePapersText(p: { name: string; gym: string; papers: readonly PaperLink[] }): string {
+  return `Hi ${first(p.name)}, here is your paper from ${p.gym}. ${paperText(p.papers)}`;
+}
+
+export function welcomeText(p: { name: string; gym: string; plan: string; endAt: number; link: string; paid?: { amount: Paise; papers: readonly PaperLink[] } }): string {
+  const paid = p.paid ? ` We received ${formatINR(p.paid.amount)}. ${paperText(p.paid.papers)}` : "";
+  return `Welcome to ${p.gym}, ${first(p.name)}! Your ${p.plan} membership runs till ${formatDateIST(p.endAt)}. Open your page once on this phone, then scan the entrance QR to check in with one tap: ${p.link}${paid}`;
 }
 
 /**
@@ -86,15 +102,10 @@ export function duesText(p: { name: string; gym: string; amount: Paise; link: st
   return `Hi ${first(p.name)}, a balance of ${formatINR(p.amount)} is pending on your ${p.gym} membership. Pay by UPI here: ${p.link}`;
 }
 
-/** One message per payment, with every number it was recorded under. `endAt` is null once the membership has ended. */
-export function receiptText(p: { name: string; gym: string; amount: Paise; invoiceNos: readonly string[]; endAt: number | null }): string {
+/** One message per payment, with a link to every paper it made. `endAt` is null once the membership has ended. */
+export function receiptText(p: { name: string; gym: string; amount: Paise; papers: readonly PaperLink[]; endAt: number | null }): string {
   const valid = p.endAt === null ? "" : ` Membership valid till ${formatDateIST(p.endAt)}.`;
-  return `Thanks ${first(p.name)}! ${formatINR(p.amount)} received by ${p.gym}. ${invoiceLabel(p.invoiceNos)}.${valid}`;
-}
-
-/** "Invoice RV-2026-000001", or "Invoices ..., ..." when one payment was recorded under several numbers. */
-export function invoiceLabel(invoiceNos: readonly string[]): string {
-  return `Invoice${invoiceNos.length > 1 ? "s" : ""} ${invoiceNos.join(", ")}`;
+  return `Thanks ${first(p.name)}! ${formatINR(p.amount)} received by ${p.gym}.${valid} ${paperText(p.papers)}`;
 }
 
 export function missedYouText(p: { name: string; gym: string; link: string }): string {

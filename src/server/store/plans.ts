@@ -27,6 +27,8 @@ export interface PlanInput {
   durationDays: number | null;
   finalPricePaise: number;
   gstBp: number;
+  /** Joining fee, charged once per person. Left out: none. */
+  admissionPaise?: number;
   active: boolean;
 }
 
@@ -42,6 +44,8 @@ function planValues(org: GstStatus, input: PlanInput) {
     throw new StoreError(400, "Price must be between ₹1 and ₹1,00,000");
   }
   if (![0, 500, 1200, 1800].includes(input.gstBp)) throw new StoreError(400, "GST must be 0%, 5%, 12% or 18%");
+  const admissionPaise = input.admissionPaise ?? 0;
+  if (!Number.isInteger(admissionPaise) || admissionPaise < 0 || admissionPaise > 100_000_00) throw new StoreError(400, "The joining fee must be between ₹0 and ₹1,00,000");
   return {
     name: input.name,
     durationMonths: months,
@@ -49,6 +53,7 @@ function planValues(org: GstStatus, input: PlanInput) {
     finalPricePaise: input.finalPricePaise,
     pricePaise: splitGst(input.finalPricePaise, chargesGst(org) ? input.gstBp : 0).base,
     gstBp: input.gstBp,
+    admissionPaise,
     active: input.active,
   };
 }

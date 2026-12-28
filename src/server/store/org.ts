@@ -34,6 +34,10 @@ export interface GymDetails {
   gstRegistered: boolean;
   gstin: string | null;
   receiptPrefix: string;
+  /** Most the front desk may take off a plan, in basis points. */
+  deskDiscountBp: number;
+  /** Service code (SAC) on tax invoices. */
+  serviceCode: string;
 }
 
 /** Every visitor shares the demo gym, so nobody may point its name or its payments somewhere else. */
@@ -47,6 +51,8 @@ export async function updateGym(db: Db, orgId: string, input: GymDetails): Promi
   if (input.gstRegistered && !isValidGstin(gstin)) throw new StoreError(400, "Enter the 15-character GSTIN from your GST certificate");
   const receiptPrefix = cleanReceiptPrefix(input.receiptPrefix);
   if (receiptPrefix === null) throw new StoreError(400, "The receipt letters can be up to 4 letters, A to Z");
+  if (!Number.isInteger(input.deskDiscountBp) || input.deskDiscountBp < 0 || input.deskDiscountBp > 10_000) throw new StoreError(400, "The front desk's discount limit must be from 0% to 100%");
+  if (!/^\d{4,8}$/.test(input.serviceCode)) throw new StoreError(400, "The service code is 4 to 8 digits, for example 999723");
   const [saved] = await db
     .update(orgs)
     .set({
@@ -58,19 +64,10 @@ export async function updateGym(db: Db, orgId: string, input: GymDetails): Promi
       gstRegistered: input.gstRegistered,
       gstin: input.gstRegistered ? gstin : null,
       receiptPrefix: receiptPrefix || null,
+      deskDiscountBp: input.deskDiscountBp,
+      serviceCode: input.serviceCode,
     })
     .where(eq(orgs.id, org.id))
     .returning();
   return saved;
-}
-
-/** Next GST invoice number for the org, e.g. "RV-2026-000123". Call inside a transaction. */
-export async function nextInvoiceNo(tx: Tx, orgId: string, now: Date): Promise<string> {
-  const { sql } = await import("drizzle-orm");
-  const [row] = await tx
-    .update(orgs)
-    .set({ invoiceSeq: sql`${orgs.invoiceSeq} + 1` })
-    .where(eq(orgs.id, orgId))
-    .returning({ seq: orgs.invoiceSeq });
-  return `RV-${now.getUTCFullYear()}-${String(row.seq).padStart(6, "0")}`;
 }

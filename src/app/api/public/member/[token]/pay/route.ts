@@ -2,7 +2,7 @@ import { getDb } from "@/server/db/client";
 import { BadRequest, handle, optStr, readBody } from "@/server/http";
 import { clientIp, rateLimit } from "@/server/rate-limit";
 import { customerByAccessToken } from "@/server/store/customers";
-import { simulateMemberPayment } from "@/server/store/memberships";
+import { simulateMemberPayment } from "@/server/store/sales";
 import { orgById } from "@/server/store/org";
 
 /**

@@ -11,6 +11,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Card } from "@astryxdesign/core/Card";
 import { Grid } from "@astryxdesign/core/Grid";
+import { Link } from "@astryxdesign/core/Link";
 import { Table } from "@astryxdesign/core/Table";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { TabList, Tab } from "@astryxdesign/core/TabList";
@@ -19,10 +20,12 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { CONSENT_TEXT, formatDateIST, formatINR, formatPhone, formatTimeIST, invoiceLabel, pageLinkText, waMeLink, type LeadStage, type MembershipStatus } from "@/domain";
+import { CONSENT_TEXT, formatDateIST, formatINR, formatPhone, formatTimeIST, normalizeIndianPhone, pageLinkText, waMeLink, type LeadStage, type MembershipStatus } from "@/domain";
 import { post } from "@/lib/client";
+import { DuesTab, type DuesPerson } from "./DuesTab";
 import { STATUS_BADGE } from "./MemberPage";
-import { PaymentFields, SellPanel, type PayMode, type PlanOption } from "./SellPanel";
+import { MoneyPanel, PaperNotice, type FreshPapers, type MoneyTask } from "./MoneyPanel";
+import { SellPanel, type Desk } from "./SellPanel";
 import { useAction } from "./useAction";
 
 export type DeskMember = {
@@ -78,13 +81,26 @@ function refusal(name: string, r: CheckInReply): string | null {
 
 const METHOD = { self_qr: "Entrance QR", desk: "Desk", trial: "Trial pass" } as const;
 
-type Panel = { kind: "sell"; id: string; name: string; renew: boolean } | { kind: "pay"; id: string; name: string; dues: number } | { kind: "freeze"; id: string; name: string } | null;
+type Panel = MoneyTask | { kind: "freeze"; id: string; name: string } | null;
 
-export function DeskApp({ gym, initialTab = "live", visits, members, leads, plans }: { gym: string; initialTab?: string; visits: DeskVisit[]; members: DeskMember[]; leads: DeskLead[]; plans: PlanOption[] }) {
+export function DeskApp({ desk, initialTab = "live", visits, members, dues, leads }: { desk: Desk; initialTab?: string; visits: DeskVisit[]; members: DeskMember[]; dues: DuesPerson[]; leads: DeskLead[] }) {
   const router = useRouter();
   const [tab, setTab] = useState(initialTab);
   const { notice, run } = useAction();
-  const [panel, setPanel] = useState<Panel>(null);
+  const [panel, setPanelState] = useState<Panel>(null);
+  const [fresh, setFresh] = useState<FreshPapers | null>(null);
+  const { gym } = desk;
+  /** The panel opens above the list, so bring it into view on a phone. */
+  const setPanel = (p: Panel) => {
+    setPanelState(p);
+    if (!p) return;
+    setFresh(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const done = (papers: FreshPapers | null) => {
+    setPanelState(null);
+    setFresh(papers);
+  };
 
   // Live view: re-fetch server data every 10 seconds.
   useEffect(() => {
@@ -106,18 +122,7 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
 
   const panelView = panel && (
     <>
-      {panel.kind === "sell" && (
-        <SellPanel
-          title={`${panel.renew ? "Renew" : "Sell a plan to"} ${panel.name}`}
-          plans={plans}
-          onCancel={() => setPanel(null)}
-          onSubmit={async (planId, paidPaise, mode) => {
-            const r = await run(() => post<{ invoiceNo: string | null }>("/api/staff/sell", { customerId: panel.id, planId, paidPaise, mode }), (x) => `Plan sold to ${panel.name}${x.invoiceNo ? `. Invoice ${x.invoiceNo}` : ""}`);
-            if (r) setPanel(null);
-          }}
-        />
-      )}
-      {panel.kind === "pay" && <PayPanel key={panel.id} name={panel.name} dues={panel.dues} onCancel={() => setPanel(null)} onSubmit={async (amountPaise, mode) => { const r = await run(() => post<{ invoiceNos: string[] }>("/api/staff/payment", { customerId: panel.id, amountPaise, mode }), (x) => `Payment recorded. ${invoiceLabel(x.invoiceNos)}`); if (r) setPanel(null); }} />}
+      {panel.kind !== "freeze" && <MoneyPanel task={panel} desk={desk} run={run} onDone={done} onCancel={() => setPanel(null)} />}
       {panel.kind === "freeze" && <FreezePanel name={panel.name} onCancel={() => setPanel(null)} onSubmit={async (days) => { const r = await run(() => post("/api/staff/freeze", { membershipId: panel.id, days }), `Membership frozen for ${days} days; end date moved out`); if (r) setPanel(null); }} />}
     </>
   );
@@ -135,10 +140,12 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
         </HStack>
       </HStack>
       {notice && <Banner status={notice.status} title={notice.text} />}
+      {fresh && <PaperNotice fresh={fresh} gym={gym} />}
       {panelView}
       <TabList value={tab} onChange={setTab} hasDivider>
         <Tab value="live" label="Live attendance" />
         <Tab value="members" label="Members" />
+        <Tab value="dues" label={`Dues (${dues.length})`} />
         <Tab value="leads" label={`Walk-in leads (${openLeads.length})`} />
         <Tab value="new" label="New member" />
       </TabList>
@@ -156,7 +163,8 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
           ]}
         />
       )}
-      {tab === "members" && <MembersTab gym={gym} members={members} onCheckIn={checkIn} setPanel={setPanel} />}
+      {tab === "members" && <MembersTab gym={gym} members={members} dues={dues} onCheckIn={checkIn} setPanel={setPanel} />}
+      {tab === "dues" && <DuesTab gym={gym} dues={dues} isOwner={desk.isOwner} onTask={setPanel} />}
       {tab === "leads" && (
         leads.length === 0 ? (
           <EmptyState title="No walk-in leads yet" description="Leads appear when someone claims a trial on the walk-in QR." isCompact />
@@ -183,7 +191,7 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
                     {l.stage !== "converted" && (
                       <HStack gap={1} wrap="wrap">
                         <Button label="Check in" size="sm" clickAction={async () => void (await checkIn(l))} />
-                        <Button label="Sell plan" size="sm" variant="primary" onClick={() => setPanel({ kind: "sell", id: l.id, name: l.name, renew: false })} />
+                        <Button label="Sell plan" size="sm" variant="primary" onClick={() => setPanel({ kind: "sell", id: l.id, name: l.name, phone: l.phone, prevEndAt: null })} />
                         <Button label="WhatsApp" size="sm" href={waMeLink(l.phone, `Hi ${l.name.split(" ")[0]}, this is ${gym}. How was your trial?`)} target="_blank" rel="noopener noreferrer" />
                         {l.stage !== "contacted" && l.stage !== "lost" && <Button label="Contacted" size="sm" variant="ghost" clickAction={() => run(() => post(`/api/staff/leads/${l.id}`, { stage: "contacted" }), `${l.name} marked contacted`).then(() => undefined)} />}
                         {l.stage !== "lost" && <Button label="Lost" size="sm" variant="ghost" clickAction={() => run(() => post(`/api/staff/leads/${l.id}`, { stage: "lost" }), `${l.name} marked lost`).then(() => undefined)} />}
@@ -196,12 +204,12 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
           </List>
         )
       )}
-      {tab === "new" && <NewMemberForm plans={plans} onDone={() => setTab("members")} run={run} />}
+      {tab === "new" && <NewMemberForm desk={desk} onDone={(papers) => { done(papers); setTab("members"); }} run={run} />}
     </VStack>
   );
 }
 
-function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; members: DeskMember[]; onCheckIn: (m: DeskMember) => unknown; setPanel: (p: Panel) => void }) {
+function MembersTab({ gym, members, dues, onCheckIn, setPanel }: { gym: string; members: DeskMember[]; dues: DuesPerson[]; onCheckIn: (m: DeskMember) => unknown; setPanel: (p: Panel) => void }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
   const rows = useMemo(() => {
@@ -237,7 +245,7 @@ function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; member
           {rows.map((m) => (
             <ListItem
               key={m.id}
-              label={m.name}
+              label={<Link href={`/desk/members/${m.id}`}>{m.name}</Link>}
               description={
                 <Grid columns={{ minWidth: 220, max: 2, repeat: "fit" }} gap={2} align="center">
                   <VStack gap={1}>
@@ -254,8 +262,8 @@ function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; member
                   </VStack>
                   <HStack gap={1} wrap="wrap">
                     <Button label="Check in" size="sm" variant="primary" clickAction={async () => void (await onCheckIn(m))} isDisabled={m.membership?.status === "expired"} />
-                    <Button label={m.membership ? "Renew" : "Sell plan"} size="sm" onClick={() => setPanel({ kind: "sell", id: m.id, name: m.name, renew: !!m.membership })} />
-                    {m.duesPaise > 0 && <Button label="Take payment" size="sm" onClick={() => setPanel({ kind: "pay", id: m.id, name: m.name, dues: m.duesPaise })} />}
+                    <Button label={m.membership ? "Renew" : "Sell plan"} size="sm" onClick={() => setPanel({ kind: "sell", id: m.id, name: m.name, phone: m.phone, prevEndAt: m.membership?.endAt ?? null })} />
+                    {m.duesPaise > 0 && <Button label="Take payment" size="sm" onClick={() => setPanel({ kind: "pay", id: m.id, name: m.name, phone: m.phone, lines: dues.find((d) => d.customerId === m.id)?.lines ?? [] })} />}
                     {m.membership && (m.membership.status === "active" || m.membership.status === "expiring") && <Button label="Freeze" size="sm" variant="ghost" onClick={() => setPanel({ kind: "freeze", id: m.membership!.id, name: m.name })} />}
                     {m.phone.startsWith("+") && <Button label="WhatsApp their page" size="sm" variant="ghost" href={waMeLink(m.phone, pageLinkText({ name: m.name, gym, link: m.memberUrl, needsNotice: m.needsNotice }))} target="_blank" rel="noopener noreferrer" />}
                   </HStack>
@@ -266,24 +274,6 @@ function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; member
         </List>
       )}
     </VStack>
-  );
-}
-
-function PayPanel({ name, dues, onSubmit, onCancel }: { name: string; dues: number; onSubmit: (amountPaise: number, mode: PayMode) => Promise<unknown>; onCancel: () => void }) {
-  const [amount, setAmount] = useState(dues / 100);
-  const [mode, setMode] = useState<PayMode>("upi");
-  return (
-    <Card>
-      <VStack gap={4}>
-        <Heading level={3}>Take payment from {name}</Heading>
-        <Text type="supporting" color="secondary">Clears the oldest due first.</Text>
-        <PaymentFields maxPaise={dues} amount={amount} setAmount={setAmount} mode={mode} setMode={setMode} />
-        <HStack gap={2}>
-          <Button label="Record payment" variant="primary" clickAction={() => onSubmit(Math.round(amount * 100), mode).then(() => undefined)} />
-          <Button label="Cancel" variant="ghost" onClick={onCancel} />
-        </HStack>
-      </VStack>
-    </Card>
   );
 }
 
@@ -303,7 +293,7 @@ function FreezePanel({ name, onSubmit, onCancel }: { name: string; onSubmit: (da
   );
 }
 
-function NewMemberForm({ plans, onDone, run }: { plans: PlanOption[]; onDone: () => void; run: ReturnType<typeof useAction>["run"] }) {
+function NewMemberForm({ desk, onDone, run }: { desk: Desk; onDone: (papers: FreshPapers) => void; run: ReturnType<typeof useAction>["run"] }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [service, setService] = useState(false);
@@ -326,14 +316,17 @@ function NewMemberForm({ plans, onDone, run }: { plans: PlanOption[]; onDone: ()
       <SellPanel
         key={key}
         title="Plan and payment"
-        plans={plans}
+        who={name.trim() || "the new member"}
+        prevEndAt={null}
+        desk={desk}
+        blocked={name.trim() && phone.trim() ? null : "Enter the name and mobile number first."}
         onCancel={() => { setName(""); setPhone(""); setService(false); setMarketing(false); setSharesPhone(false); setKey((k) => k + 1); }}
-        onSubmit={async (planId, paidPaise, mode) => {
+        onSubmit={async (sale) => {
           const r = await run(
-            () => post<{ invoiceNo: string | null }>("/api/staff/sell", { newCustomer: { name, phone, consentService: service, consentMarketing: marketing, sharesPhone }, planId, paidPaise, mode }),
-            (x) => `${name} added${x.invoiceNo ? `. Invoice ${x.invoiceNo}` : ""}`,
+            () => post<{ papers: FreshPapers["papers"] }>("/api/staff/sell", { newCustomer: { name, phone, consentService: service, consentMarketing: marketing, sharesPhone }, ...sale }),
+            `${name} added`,
           );
-          if (r) onDone();
+          if (r) onDone({ name, phone: normalizeIndianPhone(phone) ?? "", papers: r.papers });
         }}
       />
     </Grid>

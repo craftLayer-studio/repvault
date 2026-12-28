@@ -5,6 +5,7 @@ import {
   DAY_MS,
   daysToExpiry,
   membershipStatus,
+  oldestDueDay,
   type ChurnAssessment,
   type LeadStage,
 } from "@/domain";
@@ -12,7 +13,7 @@ import type { Db } from "../db/client";
 import { checkIns, consentRecords, customers, memberships, riskActions, trialPasses } from "../db/schema";
 import { consentState } from "./customers";
 import { notFound, StoreError } from "./errors";
-import { duesOf, summarize, toPeriod, type Membership, type MembershipSummary } from "./memberships";
+import { duesOf, summarize, toBill, toPeriod, type Membership, type MembershipSummary } from "./memberships";
 
 export interface MemberRow {
   id: string;
@@ -30,6 +31,8 @@ export interface MemberRow {
   membership: MembershipSummary | null;
   /** Everything the member owes, over current and expired memberships. */
   duesPaise: number;
+  /** Oldest due date among what is still owed. Null when nothing is owed. */
+  dueDay: number | null;
   lastVisitAt: number | null;
 }
 
@@ -88,6 +91,7 @@ export async function listMembers(db: Db, orgId: string, nowMs = Date.now()): Pr
       needsNotice: p.importedAt !== null && !asked.has(p.id),
       membership: summary,
       duesPaise: duesOf(mine),
+      dueDay: oldestDueDay(mine.map(toBill)),
       lastVisitAt: lastBy.get(p.id) ?? null,
     };
   });

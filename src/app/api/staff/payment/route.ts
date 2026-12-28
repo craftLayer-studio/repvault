@@ -1,7 +1,8 @@
+import { PAYMENT_MODES } from "@/domain";
 import { getDb } from "@/server/db/client";
-import { assertSameOrigin, handle, int, oneOf, readBody, str } from "@/server/http";
+import { assertSameOrigin, handle, int, oneOf, optStr, readBody, str } from "@/server/http";
 import { requireStaff } from "@/server/session";
-import { recordPayment } from "@/server/store/memberships";
+import { recordPayment } from "@/server/store/payments";
 
 export async function POST(request: Request) {
   return handle(async () => {
@@ -12,8 +13,9 @@ export async function POST(request: Request) {
       orgId: s.orgId,
       staffId: s.staffId,
       customerId: str(body, "customerId", 64),
+      membershipId: optStr(body, "membershipId", 64),
       amountPaise: int(body, "amountPaise", 1, 100_000_000),
-      mode: oneOf(body, "mode", ["upi", "cash", "card"] as const),
+      mode: oneOf(body, "mode", PAYMENT_MODES),
     });
   });
 }

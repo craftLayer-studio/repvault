@@ -1,5 +1,5 @@
 import { eq, inArray, sql } from "drizzle-orm";
-import { DAY_MS, HOUR_MS, MINUTE_MS, NOTICE_VERSION, periodFor, planPrice, startOfDayIST } from "@/domain";
+import { DAY_MS, DEFAULT_DUE_DAYS, documentNumber, finYear, formatDateIST, HOUR_MS, MINUTE_MS, NOTICE_VERSION, periodFor, planPrice, startOfDayIST, type PaymentMode } from "@/domain";
 import type { Db, Tx } from "./client";
 import * as t from "./schema";
 import { newId, newToken } from "../store/ids";
@@ -45,7 +45,7 @@ export async function seedIfEmpty(db: Db, nowMs = Date.now()): Promise<boolean> 
 }
 
 /** Every table with an `org_id`, children before the rows they point to. */
-export const ORG_TABLES = [t.importRows, t.importBatches, t.ptSessions, t.riskActions, t.outbox, t.trialPasses, t.checkIns, t.payments, t.memberships, t.plans, t.consentRecords, t.customers, t.staff] as const;
+export const ORG_TABLES = [t.auditLog, t.documents, t.documentCounters, t.paymentAllocations, t.importRows, t.importBatches, t.ptSessions, t.riskActions, t.outbox, t.trialPasses, t.checkIns, t.payments, t.memberships, t.plans, t.consentRecords, t.customers, t.staff] as const;
 
 /** Empty the whole database, every gym in it. For tests only. */
 export async function resetDb(db: Db): Promise<void> {
@@ -66,6 +66,50 @@ export async function resetDemo(db: Db, nowMs = Date.now()): Promise<{ orgId: st
     }
     return seedDemo(tx, nowMs);
   });
+}
+
+interface SeedPayment {
+  customerId: string;
+  membershipId: string;
+  amountPaise: number;
+  mode: PaymentMode;
+  paidAt: number;
+  staffId: string;
+  line: { label: string; detail: string; amountPaise: number };
+  balancePaise: number;
+}
+
+/** Payments with their receipts, numbered in the order they were taken, as the app does it. */
+async function insertPayments(db: Db | Tx, orgId: string, list: readonly SeedPayment[]): Promise<void> {
+  const [org] = await db.select().from(t.orgs).where(eq(t.orgs.id, orgId));
+  const gym = { name: org.name, address: org.address, city: org.city, whatsapp: org.whatsapp, gstin: null };
+  const last = new Map<string, number>();
+  const rows = [...list]
+    .sort((a, b) => a.paidAt - b.paidAt)
+    .map((p) => {
+      const year = finYear(p.paidAt);
+      last.set(year, (last.get(year) ?? 0) + 1);
+      return { ...p, id: newId("pay"), year, number: documentNumber(org.receiptPrefix, "receipt", year, last.get(year)!), at: new Date(p.paidAt) };
+    });
+  await db.insert(t.payments).values(rows.map((r) => ({ id: r.id, orgId, customerId: r.customerId, membershipId: r.membershipId, amountPaise: r.amountPaise, mode: r.mode, invoiceNo: r.number, paidAt: r.at, recordedBy: r.staffId })));
+  await db.insert(t.paymentAllocations).values(rows.map((r) => ({ id: newId("pal"), orgId, paymentId: r.id, membershipId: r.membershipId, amountPaise: r.amountPaise })));
+  await db.insert(t.documents).values(
+    rows.map((r) => ({
+      id: newId("doc"),
+      orgId,
+      kind: "receipt" as const,
+      number: r.number,
+      finYear: r.year,
+      customerId: r.customerId,
+      membershipId: r.membershipId,
+      paymentId: r.id,
+      totalPaise: r.amountPaise,
+      snapshot: { gym, lines: [r.line], gstBp: 0, mode: r.mode, against: [], balancePaise: r.balancePaise },
+      publicToken: newToken(),
+      issuedAt: r.at,
+    })),
+  );
+  await db.insert(t.documentCounters).values([...last].map(([year, lastNo]) => ({ orgId, kind: "receipt" as const, finYear: year, lastNo })));
 }
 
 export async function seedDemo(db: Db | Tx, nowMs = Date.now()): Promise<{ orgId: string }> {
@@ -90,9 +134,11 @@ export async function seedDemo(db: Db | Tx, nowMs = Date.now()): Promise<{ orgId
     createdAt: new Date(nowMs - 400 * DAY_MS),
   });
 
+  const ownerId = newId("stf");
+  const deskId = newId("stf");
   await db.insert(t.staff).values([
-    { id: newId("stf"), orgId, name: DEMO.owner.name, phone: DEMO.owner.phone, role: "owner" },
-    { id: newId("stf"), orgId, name: DEMO.desk.name, phone: DEMO.desk.phone, role: "desk" },
+    { id: ownerId, orgId, name: DEMO.owner.name, phone: DEMO.owner.phone, role: "owner" },
+    { id: deskId, orgId, name: DEMO.desk.name, phone: DEMO.desk.phone, role: "desk" },
   ]);
   const trainerIds: string[] = [];
   for (const tr of DEMO.trainers) {
@@ -103,7 +149,8 @@ export async function seedDemo(db: Db | Tx, nowMs = Date.now()): Promise<{ orgId
 
   const planDefs = [
     // The demo gym has no GSTIN, so members pay exactly these prices: ₹1,600 / ₹4,400 / ₹8,000 / ₹14,000.
-    { name: "Monthly", durationDays: 30, pricePaise: 160000, finalPricePaise: 160000 },
+    // A first Monthly plan also has a ₹500 joining fee; longer plans have none.
+    { name: "Monthly", durationDays: 30, pricePaise: 160000, finalPricePaise: 160000, admissionPaise: 50000 },
     { name: "Quarterly", durationDays: 90, pricePaise: 440000, finalPricePaise: 440000 },
     { name: "Half-yearly", durationDays: 180, pricePaise: 800000, finalPricePaise: 800000 },
     { name: "Annual", durationDays: 365, pricePaise: 1400000, finalPricePaise: 1400000 },
@@ -150,6 +197,7 @@ export async function seedDemo(db: Db | Tx, nowMs = Date.now()): Promise<{ orgId
   };
 
   const members: { id: string; name: string; startAt: number; pattern: Pattern }[] = [];
+  const paid: SeedPayment[] = [];
   const nameSet = new Set<string>();
   for (const [i, s] of spec.entries()) {
     let name = "";
@@ -181,7 +229,7 @@ export async function seedDemo(db: Db | Tx, nowMs = Date.now()): Promise<{ orgId
       { id: newId("cns"), orgId, customerId: id, purpose: "marketing", granted: marketing, noticeVersion: NOTICE_VERSION, channel: "desk", createdAt: new Date(memberSince) },
     ]);
     const { total } = planPrice({ gstin: null }, plan);
-    const paid = s.partPaid ? Math.round(total / 2 / 100) * 100 : total;
+    const paidPaise = s.partPaid ? Math.round(total / 2 / 100) * 100 : total;
     const memId = newId("mem");
     const period = periodFor(plan.durationDays, startAt);
     await db.insert(t.memberships).values({
@@ -193,23 +241,27 @@ export async function seedDemo(db: Db | Tx, nowMs = Date.now()): Promise<{ orgId
       startAt: new Date(period.startAt),
       endAt: new Date(period.endAt),
       totalPaise: total,
-      paidPaise: paid,
+      paidPaise,
+      dueOn: s.partPaid ? new Date(Math.min(period.startAt + DEFAULT_DUE_DAYS * DAY_MS, period.endAt)) : null,
+      gstBp: 0,
+      taxablePaise: total,
+      soldBy: deskId,
       createdAt: new Date(Math.min(startAt, nowMs)),
     });
     const paidAt = Math.min(startAt + 10 * HOUR_MS + Math.floor(rand() * 8) * HOUR_MS, nowMs - HOUR_MS);
-    await db.insert(t.payments).values({
-      id: newId("pay"),
-      orgId,
+    paid.push({
       customerId: id,
       membershipId: memId,
-      amountPaise: paid,
+      amountPaise: paidPaise,
       mode: pick(["upi", "upi", "upi", "cash", "card"] as const),
-      invoiceNo: `RV-${new Date(paidAt).getUTCFullYear()}-${String(i + 1).padStart(6, "0")}`,
-      paidAt: new Date(paidAt),
+      paidAt,
+      staffId: i % 4 === 0 ? ownerId : deskId,
+      line: { label: plan.name, detail: `${formatDateIST(period.startAt)} to ${formatDateIST(period.endAt)}`, amountPaise: paidPaise },
+      balancePaise: total - paidPaise,
     });
     members.push({ id, name, startAt: Math.max(startAt, memberSince), pattern: s.pattern });
   }
-  await db.update(t.orgs).set({ invoiceSeq: spec.length }).where(sql`${t.orgs.id} = ${orgId}`);
+  await insertPayments(db, orgId, paid);
 
   // Check-ins over the last 35 days.
   const visits: (typeof t.checkIns.$inferInsert)[] = [];

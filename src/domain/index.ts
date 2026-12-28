@@ -1,6 +1,7 @@
 export * from "./attendance";
 export * from "./churn";
 export * from "./consent";
+export * from "./documents";
 export * from "./dues";
 export * from "./gym";
 export * from "./import";
@@ -12,6 +13,7 @@ export * from "./pricing";
 export * from "./pt";
 export * from "./reminders";
 export * from "./report";
+export * from "./sale";
 export * from "./time";
 export * from "./trial";
 export * from "./upi";

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
-import type { ImportCells } from "@/domain";
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import type { DocumentSnapshot, ImportCells } from "@/domain";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 const createdAt = () => ts("created_at").notNull().default(sql`now()`);
@@ -23,7 +23,12 @@ export const orgs = pgTable("orgs", {
   /** Unguessable token in the walk-in (trial) QR. */
   trialToken: text("trial_token").notNull().unique(),
   isDemo: boolean("is_demo").notNull().default(false),
+  /** Counter of the old invoice numbers. New papers are numbered in `document_counters`. */
   invoiceSeq: integer("invoice_seq").notNull().default(0),
+  /** Most that desk staff may take off a plan, in basis points of its price. More needs the owner. */
+  deskDiscountBp: integer("desk_discount_bp").notNull().default(1000),
+  /** Service code (SAC) printed on tax invoices. */
+  serviceCode: text("service_code").notNull().default("999723"),
   createdAt: createdAt(),
 });
 
@@ -102,6 +107,8 @@ export const plans = pgTable("plans", {
   finalPricePaise: integer("final_price_paise"),
   /** GST in basis points (500 = 5%). */
   gstBp: integer("gst_bp").notNull(),
+  /** Joining fee, charged once per person with their first plan, paise. */
+  admissionPaise: integer("admission_paise").notNull().default(0),
   active: boolean("active").notNull().default(true),
   createdAt: createdAt(),
 });
@@ -124,6 +131,22 @@ export const memberships = pgTable(
     paidPaise: integer("paid_paise").notNull().default(0),
     /** Brought in by an import: total and paid are opening balances, with no payment or receipt behind them. */
     isOpening: boolean("is_opening").notNull().default(false),
+    /** Joining fee inside the total. */
+    admissionPaise: integer("admission_paise").notNull().default(0),
+    /** Taken off the plan price; the total is already lower by this much. */
+    discountPaise: integer("discount_paise").notNull().default(0),
+    discountReason: text("discount_reason"),
+    /** Free time inside the dates, kept apart from the paid time. */
+    bonusMonths: integer("bonus_months").notNull().default(0),
+    bonusDays: integer("bonus_days").notNull().default(0),
+    /** Day the rest is due. Null when paid in full, and on rows from before due dates: read those with `billDueDay`. */
+    dueOn: ts("due_on"),
+    /** GST rate and value before GST as sold. Null on rows from before this column. */
+    gstBp: integer("gst_bp"),
+    taxablePaise: integer("taxable_paise"),
+    /** Dues the owner gave up. */
+    writtenOffPaise: integer("written_off_paise").notNull().default(0),
+    soldBy: text("sold_by"),
     createdAt: createdAt(),
   },
   (t) => [index("memberships_org_end").on(t.orgId, t.endAt), index("memberships_customer").on(t.orgId, t.customerId)],
@@ -135,15 +158,88 @@ export const payments = pgTable(
     id: text("id").primaryKey(),
     orgId: text("org_id").notNull().references(() => orgs.id),
     customerId: text("customer_id").notNull().references(() => customers.id),
+    /** The one membership it paid for. Null when it cleared several: see `payment_allocations`. */
     membershipId: text("membership_id").references(() => memberships.id),
     ptSessionId: text("pt_session_id"),
     amountPaise: integer("amount_paise").notNull(),
-    mode: text("mode", { enum: ["upi", "cash", "card"] }).notNull(),
+    mode: text("mode", { enum: ["upi", "cash", "card", "bank"] }).notNull(),
+    /** Receipt number; before `documents` existed, an invoice number like RV-2026-000001. */
     invoiceNo: text("invoice_no").notNull(),
     paidAt: ts("paid_at").notNull(),
     recordedBy: text("recorded_by"),
   },
   (t) => [index("payments_org_paid").on(t.orgId, t.paidAt), uniqueIndex("payments_org_invoice").on(t.orgId, t.invoiceNo)],
+);
+
+/** What each payment was for. A payment from before this table has no rows here: its `membership_id` says it. */
+export const paymentAllocations = pgTable(
+  "payment_allocations",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull().references(() => orgs.id),
+    paymentId: text("payment_id").notNull().references(() => payments.id),
+    membershipId: text("membership_id").notNull().references(() => memberships.id),
+    amountPaise: integer("amount_paise").notNull(),
+  },
+  (t) => [index("allocations_payment").on(t.orgId, t.paymentId), index("allocations_membership").on(t.orgId, t.membershipId)],
+);
+
+/** Receipts, tax invoices and credit notes. A paper is never changed or deleted; `snapshot` holds what it said when it was made. */
+export const documents = pgTable(
+  "documents",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull().references(() => orgs.id),
+    kind: text("kind", { enum: ["receipt", "tax_invoice", "credit_note"] }).notNull(),
+    number: text("number").notNull(),
+    /** April to March, for example 2627. */
+    finYear: text("fin_year").notNull(),
+    customerId: text("customer_id").notNull().references(() => customers.id),
+    membershipId: text("membership_id").references(() => memberships.id),
+    paymentId: text("payment_id").references(() => payments.id),
+    /** The tax figures are filled on tax invoices and credit notes only. */
+    taxablePaise: integer("taxable_paise"),
+    cgstPaise: integer("cgst_paise"),
+    sgstPaise: integer("sgst_paise"),
+    totalPaise: integer("total_paise").notNull(),
+    serviceCode: text("service_code"),
+    snapshot: jsonb("snapshot").$type<DocumentSnapshot>().notNull(),
+    /** Unguessable token of the public page (/r/<token>). */
+    publicToken: text("public_token").notNull().unique(),
+    issuedAt: ts("issued_at").notNull(),
+    cancelledAt: ts("cancelled_at"),
+  },
+  (t) => [uniqueIndex("documents_org_number").on(t.orgId, t.number), index("documents_customer").on(t.orgId, t.customerId), index("documents_payment").on(t.orgId, t.paymentId)],
+);
+
+/** Last number used per gym, kind of paper and financial year. Raised in the same transaction as the paper, so no number is skipped. */
+export const documentCounters = pgTable(
+  "document_counters",
+  {
+    orgId: text("org_id").notNull().references(() => orgs.id),
+    kind: text("kind", { enum: ["receipt", "tax_invoice", "credit_note"] }).notNull(),
+    finYear: text("fin_year").notNull(),
+    lastNo: integer("last_no").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.kind, t.finYear] })],
+);
+
+/** Who did what to money. Rows are only added, never changed, and hold ids and amounts but no names or phones. */
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull().references(() => orgs.id),
+    staffId: text("staff_id"),
+    action: text("action").notNull(),
+    entity: text("entity").notNull(),
+    entityId: text("entity_id").notNull(),
+    before: jsonb("before").$type<Record<string, unknown>>(),
+    after: jsonb("after").$type<Record<string, unknown>>(),
+    reason: text("reason"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_org_created").on(t.orgId, t.createdAt), index("audit_entity").on(t.orgId, t.entityId)],
 );
 
 export const checkIns = pgTable(

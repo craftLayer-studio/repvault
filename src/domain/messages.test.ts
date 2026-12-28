@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OUTBOX_STATUS_TEXT, receiptText, renewalText, TEMPLATE_CATEGORY, trialPassText, welcomeText } from "./messages";
+import { OUTBOX_STATUS_TEXT, pageLinkText, receiptText, renewalText, TEMPLATE_CATEGORY, trialPassText, welcomeText } from "./messages";
 import { REMINDER_RULES } from "./reminders";
 
 const endAt = Date.UTC(2026, 11, 1, 18, 30);
@@ -24,13 +24,25 @@ describe("message templates", () => {
     }
     expect(renewalText({ stage: "T+10", name: "Neha", gym: "G", plan: "Old plan", endAt, amount: null, link: "l" })).not.toContain("Old plan");
   });
-  it("lists every receipt number, and a date only while the membership runs", () => {
-    const one = receiptText({ name: "Neha", gym: "G", amount: 50000, invoiceNos: ["RV-2026-000001"], endAt });
-    expect(one).toContain("Invoice RV-2026-000001.");
+  it("links every paper by its own name, and gives a date only while the membership runs", () => {
+    const receipt = (n: number) => ({ title: "Receipt", number: `IRON2627-00000${n}`, link: `https://x/r/${n}` });
+    const one = receiptText({ name: "Neha", gym: "G", amount: 50000, papers: [receipt(1)], endAt });
+    expect(one).toContain("Receipt IRON2627-000001: https://x/r/1");
     expect(one).toContain("valid till");
-    const two = receiptText({ name: "Neha", gym: "G", amount: 120000, invoiceNos: ["RV-2026-000001", "RV-2026-000002"], endAt: null });
-    expect(two).toContain("Invoices RV-2026-000001, RV-2026-000002.");
+    expect(one).not.toMatch(/invoice/i);
+    const two = receiptText({ name: "Neha", gym: "G", amount: 120000, papers: [receipt(1), receipt(2)], endAt: null });
+    expect(two).toContain("https://x/r/1 Receipt IRON2627-000002: https://x/r/2");
     expect(two).not.toContain("valid till");
+  });
+  it("tells a new member what was received, only when something was", () => {
+    const base = { name: "Neha", gym: "G", plan: "Monthly", endAt, link: "https://x/m/abc" };
+    expect(welcomeText({ ...base, paid: { amount: 50000, papers: [{ title: "Receipt", number: "RV2627-000001", link: "https://x/r/1" }] } })).toContain("We received ₹500. Receipt RV2627-000001");
+    expect(welcomeText(base)).not.toContain("₹");
+  });
+  it("puts the privacy notice only in the first message to someone who was imported", () => {
+    const base = { name: "Neha Rao", gym: "G", link: "https://x/m/abc" };
+    expect(pageLinkText({ ...base, needsNotice: true })).toMatch(/keeps your name, mobile number.*say no/);
+    expect(pageLinkText({ ...base, needsNotice: false })).not.toMatch(/keeps your name/);
   });
   it("gives a new member the link that sets up one-tap check-in", () => {
     expect(welcomeText({ name: "Neha", gym: "G", plan: "Monthly", endAt, link: "https://x/m/abc" })).toContain("https://x/m/abc");
