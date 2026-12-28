@@ -19,7 +19,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { CONSENT_TEXT, formatDateIST, formatINR, formatPhone, formatTimeIST, waMeLink, type LeadStage, type MembershipStatus } from "@/domain";
+import { CONSENT_TEXT, formatDateIST, formatINR, formatPhone, formatTimeIST, invoiceLabel, waMeLink, type LeadStage, type MembershipStatus } from "@/domain";
 import { post } from "@/lib/client";
 import { STATUS_BADGE } from "./MemberPage";
 import { PaymentFields, SellPanel, type PayMode, type PlanOption } from "./SellPanel";
@@ -30,7 +30,11 @@ export type DeskMember = {
   name: string;
   phone: string;
   lastVisitAt: number | null;
-  membership: { id: string; planName: string; status: MembershipStatus; endAt: number; daysToExpiry: number; duesPaise: number } | null;
+  /** The member's own page, for staff to pass on. */
+  memberUrl: string;
+  /** Everything the member owes, over current and expired memberships. */
+  duesPaise: number;
+  membership: { id: string; planName: string; status: MembershipStatus; endAt: number; daysToExpiry: number; frozenUntil: number | null } | null;
 }
 export type DeskLead = {
   id: string;
@@ -59,6 +63,15 @@ const STAGE: Record<LeadStage, { label: string; variant: "info" | "warning" | "s
   converted: { label: "Converted", variant: "success" },
   lost: { label: "Lost", variant: "error" },
 };
+type CheckInReply = { result: "checked_in" | "already" } | { result: "expired"; planName: string | null } | { result: "frozen"; backOn: number };
+
+/** Why the server refused a check-in, in the desk's words; null when the person is in. */
+function refusal(name: string, r: CheckInReply): string | null {
+  if (r.result === "frozen") return `${name} cannot check in: the membership is frozen. They can train again from ${formatDateIST(r.backOn)}.`;
+  if (r.result === "expired") return r.planName ? `${name} cannot check in: membership expired. Renew first.` : `${name} cannot check in: the trial pass has ended. Sell a plan first.`;
+  return null;
+}
+
 const METHOD = { self_qr: "Entrance QR", desk: "Desk", trial: "Trial pass" } as const;
 
 type Panel = { kind: "sell"; id: string; name: string; renew: boolean } | { kind: "pay"; id: string; name: string; dues: number } | { kind: "freeze"; id: string; name: string } | null;
@@ -77,8 +90,14 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
 
   const openLeads = leads.filter((l) => l.stage !== "lost" && l.stage !== "converted");
   const checkIn = (m: { id: string; name: string }) =>
-    run(() => post<{ result: string }>("/api/staff/checkin", { customerId: m.id }), (r) =>
-      r.result === "checked_in" ? `${m.name} checked in` : r.result === "already" ? `${m.name} was already checked in` : `${m.name} cannot check in: membership expired. Renew first.`,
+    run(
+      async () => {
+        const r = await post<CheckInReply>("/api/staff/checkin", { customerId: m.id });
+        const why = refusal(m.name, r);
+        if (why) throw new Error(why);
+        return r;
+      },
+      (r) => (r.result === "checked_in" ? `${m.name} checked in` : `${m.name} was already checked in`),
     );
 
   const panelView = panel && (
@@ -94,7 +113,7 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
           }}
         />
       )}
-      {panel.kind === "pay" && <PayPanel name={panel.name} dues={panel.dues} onCancel={() => setPanel(null)} onSubmit={async (amountPaise, mode) => { const r = await run(() => post<{ invoiceNo: string }>("/api/staff/payment", { membershipId: panel.id, amountPaise, mode }), (x) => `Payment recorded. Invoice ${x.invoiceNo}`); if (r) setPanel(null); }} />}
+      {panel.kind === "pay" && <PayPanel key={panel.id} name={panel.name} dues={panel.dues} onCancel={() => setPanel(null)} onSubmit={async (amountPaise, mode) => { const r = await run(() => post<{ invoiceNos: string[] }>("/api/staff/payment", { customerId: panel.id, amountPaise, mode }), (x) => `Payment recorded. ${invoiceLabel(x.invoiceNos)}`); if (r) setPanel(null); }} />}
       {panel.kind === "freeze" && <FreezePanel name={panel.name} onCancel={() => setPanel(null)} onSubmit={async (days) => { const r = await run(() => post("/api/staff/freeze", { membershipId: panel.id, days }), `Membership frozen for ${days} days; end date moved out`); if (r) setPanel(null); }} />}
     </>
   );
@@ -133,7 +152,7 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
           ]}
         />
       )}
-      {tab === "members" && <MembersTab members={members} onCheckIn={checkIn} setPanel={setPanel} />}
+      {tab === "members" && <MembersTab gym={gym} members={members} onCheckIn={checkIn} setPanel={setPanel} />}
       {tab === "leads" && (
         leads.length === 0 ? (
           <EmptyState title="No walk-in leads yet" description="Leads appear when someone claims a trial on the walk-in QR." isCompact />
@@ -159,6 +178,7 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
                     </VStack>
                     {l.stage !== "converted" && (
                       <HStack gap={1} wrap="wrap">
+                        <Button label="Check in" size="sm" clickAction={async () => void (await checkIn(l))} />
                         <Button label="Sell plan" size="sm" variant="primary" onClick={() => setPanel({ kind: "sell", id: l.id, name: l.name, renew: false })} />
                         <Button label="WhatsApp" size="sm" href={waMeLink(l.phone, `Hi ${l.name.split(" ")[0]}, this is ${gym}. How was your trial?`)} target="_blank" rel="noopener noreferrer" />
                         {l.stage !== "contacted" && l.stage !== "lost" && <Button label="Contacted" size="sm" variant="ghost" clickAction={() => run(() => post(`/api/staff/leads/${l.id}`, { stage: "contacted" }), `${l.name} marked contacted`).then(() => undefined)} />}
@@ -177,7 +197,7 @@ export function DeskApp({ gym, initialTab = "live", visits, members, leads, plan
   );
 }
 
-function MembersTab({ members, onCheckIn, setPanel }: { members: DeskMember[]; onCheckIn: (m: DeskMember) => unknown; setPanel: (p: Panel) => void }) {
+function MembersTab({ gym, members, onCheckIn, setPanel }: { gym: string; members: DeskMember[]; onCheckIn: (m: DeskMember) => unknown; setPanel: (p: Panel) => void }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
   const rows = useMemo(() => {
@@ -188,7 +208,7 @@ function MembersTab({ members, onCheckIn, setPanel }: { members: DeskMember[]; o
       const st = m.membership?.status;
       if (filter === "expiring") return st === "expiring";
       if (filter === "expired") return st === "expired";
-      if (filter === "dues") return (m.membership?.duesPaise ?? 0) > 0;
+      if (filter === "dues") return m.duesPaise > 0;
       if (filter === "active") return st === "active" || st === "expiring" || st === "frozen";
       return true;
     });
@@ -223,13 +243,15 @@ function MembersTab({ members, onCheckIn, setPanel }: { members: DeskMember[]; o
                     <Text type="supporting" color="secondary">
                       {m.membership ? `${m.membership.planName} · ${m.membership.status === "expired" ? "ended" : "till"} ${formatDateIST(m.membership.endAt)}${m.membership.status !== "expired" ? ` (${m.membership.daysToExpiry}d)` : ""}` : "No membership"} · last visit {m.lastVisitAt ? formatDateIST(m.lastVisitAt) : "never"}
                     </Text>
-                    {(m.membership?.duesPaise ?? 0) > 0 && <Text type="supporting" color="accent" weight="semibold">{formatINR(m.membership!.duesPaise)} due</Text>}
+                    {m.membership?.frozenUntil && <Text type="supporting" color="secondary">Cannot check in. Back on {formatDateIST(m.membership.frozenUntil)}</Text>}
+                    {m.duesPaise > 0 && <Text type="supporting" color="accent" weight="semibold">{formatINR(m.duesPaise)} due</Text>}
                   </VStack>
                   <HStack gap={1} wrap="wrap">
                     <Button label="Check in" size="sm" variant="primary" clickAction={async () => void (await onCheckIn(m))} isDisabled={m.membership?.status === "expired"} />
                     <Button label={m.membership ? "Renew" : "Sell plan"} size="sm" onClick={() => setPanel({ kind: "sell", id: m.id, name: m.name, renew: !!m.membership })} />
-                    {m.membership && m.membership.duesPaise > 0 && <Button label="Take payment" size="sm" onClick={() => setPanel({ kind: "pay", id: m.membership!.id, name: m.name, dues: m.membership!.duesPaise })} />}
+                    {m.duesPaise > 0 && <Button label="Take payment" size="sm" onClick={() => setPanel({ kind: "pay", id: m.id, name: m.name, dues: m.duesPaise })} />}
                     {m.membership && (m.membership.status === "active" || m.membership.status === "expiring") && <Button label="Freeze" size="sm" variant="ghost" onClick={() => setPanel({ kind: "freeze", id: m.membership!.id, name: m.name })} />}
+                    {m.phone.startsWith("+") && <Button label="WhatsApp their page" size="sm" variant="ghost" href={waMeLink(m.phone, `Hi ${m.name.split(" ")[0]}, this is your ${gym} page: ${m.memberUrl} Open it once on this phone and the entrance QR will check you in with one tap.`)} target="_blank" rel="noopener noreferrer" />}
                   </HStack>
                 </Grid>
               }
@@ -248,6 +270,7 @@ function PayPanel({ name, dues, onSubmit, onCancel }: { name: string; dues: numb
     <Card>
       <VStack gap={4}>
         <Heading level={3}>Take payment from {name}</Heading>
+        <Text type="supporting" color="secondary">Clears the oldest due first.</Text>
         <PaymentFields maxPaise={dues} amount={amount} setAmount={setAmount} mode={mode} setMode={setMode} />
         <HStack gap={2}>
           <Button label="Record payment" variant="primary" clickAction={() => onSubmit(Math.round(amount * 100), mode).then(() => undefined)} />

@@ -19,7 +19,7 @@ export async function ownerDashboard(db: Db, orgId: string, nowMs = Date.now()) 
     .filter((m) => m.membership?.status === "expiring")
     .sort((a, b) => a.membership!.daysToExpiry - b.membership!.daysToExpiry);
   const recentlyExpired = members.filter((m) => m.membership?.status === "expired" && m.membership.daysToExpiry >= -30);
-  const duesTotal = current.reduce((s, m) => s + (m.membership?.duesPaise ?? 0), 0);
+  const duesTotal = members.reduce((s, m) => s + m.duesPaise, 0);
 
   const monthStart = startOfMonthIST(nowMs);
   const prevMonthStart = startOfMonthIST(monthStart - DAY_MS);

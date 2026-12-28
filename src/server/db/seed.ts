@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { addGst, DAY_MS, HOUR_MS, MINUTE_MS, NOTICE_VERSION, periodFor, startOfDayIST } from "@/domain";
+import { DAY_MS, HOUR_MS, MINUTE_MS, NOTICE_VERSION, periodFor, planPrice, startOfDayIST } from "@/domain";
 import type { Db } from "./client";
 import * as t from "./schema";
 import { newId, newToken } from "../store/ids";
@@ -82,11 +82,11 @@ export async function seedDemo(db: Db, nowMs = Date.now()): Promise<{ orgId: str
   }
 
   const planDefs = [
-    // Base prices chosen so the 5% GST-inclusive totals are round: ₹1,600 / ₹4,400 / ₹8,000 / ₹14,000.
-    { name: "Monthly", durationDays: 30, pricePaise: 152381 },
-    { name: "Quarterly", durationDays: 90, pricePaise: 419048 },
-    { name: "Half-yearly", durationDays: 180, pricePaise: 761905 },
-    { name: "Annual", durationDays: 365, pricePaise: 1333333 },
+    // The demo gym has no GSTIN, so members pay exactly these prices: ₹1,600 / ₹4,400 / ₹8,000 / ₹14,000.
+    { name: "Monthly", durationDays: 30, pricePaise: 160000 },
+    { name: "Quarterly", durationDays: 90, pricePaise: 440000 },
+    { name: "Half-yearly", durationDays: 180, pricePaise: 800000 },
+    { name: "Annual", durationDays: 365, pricePaise: 1400000 },
   ];
   const plans = planDefs.map((p) => ({ id: newId("pln"), orgId, gstBp: 500, active: true, ...p }));
   await db.insert(t.plans).values(plans);
@@ -103,7 +103,7 @@ export async function seedDemo(db: Db, nowMs = Date.now()): Promise<{ orgId: str
     // Recently expired (T+3 follow-up, T+10 win-back)
     { dte: -3, pattern: "idle", plan: 0 },
     { dte: -5, pattern: "idle", plan: 0 },
-    { dte: -12, pattern: "idle", plan: 1 },
+    { dte: -12, pattern: "idle", plan: 1, partPaid: true },
     { dte: -18, pattern: "idle", plan: 0 },
     // New members
     { dte: 10, pattern: "new_low", plan: 0 },
@@ -160,7 +160,7 @@ export async function seedDemo(db: Db, nowMs = Date.now()): Promise<{ orgId: str
       { id: newId("cns"), orgId, customerId: id, purpose: "service", granted: service, noticeVersion: NOTICE_VERSION, channel: "desk", createdAt: new Date(memberSince) },
       { id: newId("cns"), orgId, customerId: id, purpose: "marketing", granted: marketing, noticeVersion: NOTICE_VERSION, channel: "desk", createdAt: new Date(memberSince) },
     ]);
-    const { total } = addGst(plan.pricePaise, plan.gstBp);
+    const { total } = planPrice({ gstin: null }, plan);
     const paid = s.partPaid ? Math.round(total / 2 / 100) * 100 : total;
     const memId = newId("mem");
     const period = periodFor(plan.durationDays, startAt);

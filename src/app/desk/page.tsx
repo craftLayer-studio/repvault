@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import { addGst } from "@/domain";
+import { planPrice } from "@/domain";
 import { DeskApp } from "@/components/DeskApp";
 import { StaffShell } from "@/components/StaffShell";
 import { getDb } from "@/server/db/client";
 import { requirePageStaff } from "@/server/pages";
 import { todayAttendance } from "@/server/store/checkins";
-import { listPlans } from "@/server/store/memberships";
+import { listPlans, memberLink } from "@/server/store/memberships";
 import { orgById } from "@/server/store/org";
 import { listLeads, listMembers } from "@/server/store/roster";
 
@@ -25,9 +25,12 @@ export default async function DeskPage({ searchParams }: PageProps<"/desk">) {
         gym={org.name}
         initialTab={typeof tab === "string" && (TABS as readonly string[]).includes(tab) ? tab : "live"}
         visits={visits}
-        members={members.map((m) => ({ id: m.id, name: m.name, phone: m.phone, lastVisitAt: m.lastVisitAt, membership: m.membership }))}
+        members={members.map((m) => ({ id: m.id, name: m.name, phone: m.phone, lastVisitAt: m.lastVisitAt, memberUrl: memberLink(m), duesPaise: m.duesPaise, membership: m.membership }))}
         leads={leads}
-        plans={plans.map((p) => ({ id: p.id, name: p.name, durationDays: p.durationDays, totalPaise: addGst(p.pricePaise, p.gstBp).total }))}
+        plans={plans.map((p) => {
+          const { gst, total } = planPrice(org, p);
+          return { id: p.id, name: p.name, durationDays: p.durationDays, totalPaise: total, gstPaise: gst };
+        })}
       />
     </StaffShell>
   );

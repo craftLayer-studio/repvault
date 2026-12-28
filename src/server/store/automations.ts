@@ -1,11 +1,11 @@
 import { and, desc, eq, gte, lt } from "drizzle-orm";
 import {
-  addGst,
   DAY_MS,
   duesReminderKey,
   duesText,
   istDateKey,
   missedYouText,
+  planPrice,
   reminderKey,
   reminderStage,
   renewalText,
@@ -22,6 +22,7 @@ import { listPlans, memberLink } from "./memberships";
 import { orgById } from "./org";
 import { listMembers } from "./roster";
 
+/** `sent` counts messages written to the outbox; the adapter is simulated, so none left the app. */
 export interface AutomationRun {
   sent: number;
   skippedNoConsent: number;
@@ -62,8 +63,9 @@ export async function runDailyAutomations(db: Db, orgId: string, nowMs = Date.no
     const link = memberLink(customer);
     const rule = reminderStage(s.daysToExpiry);
     if (rule) {
-      const plan = plans.find((p) => p.name === s.planName) ?? plans[0];
-      const amount = plan ? addGst(plan.pricePaise, plan.gstBp).total : s.totalPaise;
+      // `plans` holds only plans on sale: a member on a withdrawn plan is quoted no price.
+      const plan = plans.find((p) => p.id === s.planId);
+      const amount = plan ? planPrice(org, plan).total : null;
       const template = `renewal_${rule.stage}`;
       const r = await messageCustomer(
         db,
@@ -79,12 +81,12 @@ export async function runDailyAutomations(db: Db, orgId: string, nowMs = Date.no
       );
       tally(template, r);
     }
-    if (s.duesPaise > 0 && s.status !== "expired") {
+    if (m.duesPaise > 0) {
       const r = await messageCustomer(
         db,
         org,
         customer,
-        { template: "dues", category: "utility", body: duesText({ name: customer.name, gym: org.name, amount: s.duesPaise, link }), dedupeKey: duesReminderKey(s.id, weekKey(nowMs)) },
+        { template: "dues", category: "utility", body: duesText({ name: customer.name, gym: org.name, amount: m.duesPaise, link }), dedupeKey: duesReminderKey(s.id, weekKey(nowMs)) },
         now,
       );
       tally("dues", r);
@@ -108,7 +110,7 @@ export async function runDailyAutomations(db: Db, orgId: string, nowMs = Date.no
         {
           template: "trial_followup",
           category: "marketing",
-          body: trialFollowupText({ name: c.name, gym: org.name, plan: cheapest.name, amount: addGst(cheapest.pricePaise, cheapest.gstBp).total, link: memberLink(c) }),
+          body: trialFollowupText({ name: c.name, gym: org.name, plan: cheapest.name, amount: planPrice(org, cheapest).total, link: memberLink(c) }),
           dedupeKey: `trial_followup:${passId}`,
         },
         now,

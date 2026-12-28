@@ -34,10 +34,13 @@ import { PunchCard } from "./PunchCard";
 export type MemberPageData = {
   gym: { name: string; city: string; isDemo: boolean; whatsapp: string };
   member: { name: string; kind: "lead" | "member"; phoneLast4: string };
-  membership: { planName: string; endAt: number; status: MembershipStatus; daysToExpiry: number; duesPaise: number } | null;
+  membership: { planName: string; endAt: number; status: MembershipStatus; daysToExpiry: number; frozenUntil: number | null } | null;
+  /** Set in the demo only. */
+  demoCheckinPath: string | null;
   renewsTo: number | null;
+  duesPaise: number;
   duesUpi: string | null;
-  plans: { id: string; name: string; durationDays: number; totalPaise: number; upi: string }[];
+  plans: { id: string; name: string; durationDays: number; totalPaise: number; gstPaise: number; upi: string }[];
   visitsLast30: number;
   attendance: AttendanceDay[];
   pt: { id: string; startsAt: number; status: string; trainer: string }[];
@@ -58,6 +61,17 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
   const router = useRouter();
   const [notice, setNotice] = useState<{ status: "success" | "error"; text: string } | null>(null);
   const m = data.membership;
+  // Opening this page is what links the phone for one-tap check-in at the entrance.
+  const [link, setLink] = useState<"linking" | "linked" | "failed">("linking");
+  useEffect(() => {
+    let live = true;
+    post(`/api/public/member/${token}/link`)
+      .then(() => live && setLink("linked"))
+      .catch(() => live && setLink("failed"));
+    return () => {
+      live = false;
+    };
+  }, [token]);
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     setNotice(null);
     try {
@@ -74,7 +88,19 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
       <VStack gap={1}>
         <Heading level={1}>Hi {data.member.name.split(" ")[0]}</Heading>
         <Text color="secondary">Your {data.gym.name} page · phone ending {data.member.phoneLast4}</Text>
+        {link !== "linking" && (
+          <Text type="supporting" color="secondary">
+            {link === "linked"
+              ? "This phone is linked: scan the entrance QR to check in with one tap."
+              : "This phone could not be linked for one-tap check-in. Reload the page to try again."}
+          </Text>
+        )}
       </VStack>
+      {link === "linked" && data.demoCheckinPath && (
+        <HStack>
+          <Button label="Demo: go to the entrance" href={data.demoCheckinPath} />
+        </HStack>
+      )}
       {notice && <Banner status={notice.status} title={notice.text} />}
 
       {m ? (
@@ -87,17 +113,18 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
             <MetadataList>
               <MetadataListItem label={m.status === "expired" ? "Ended on" : "Valid till"}>{formatDateIST(data.renewsTo ?? m.endAt)}</MetadataListItem>
               {m.status !== "expired" && <MetadataListItem label="Days left">{String(m.daysToExpiry)}</MetadataListItem>}
-              {m.duesPaise > 0 && <MetadataListItem label="Balance due">{formatINR(m.duesPaise)}</MetadataListItem>}
+              {m.frozenUntil && <MetadataListItem label="Back from freeze on">{formatDateIST(m.frozenUntil)}</MetadataListItem>}
+              {data.duesPaise > 0 && <MetadataListItem label="Balance due">{formatINR(data.duesPaise)}</MetadataListItem>}
             </MetadataList>
             <VStack gap={2}>
               <Text type="label">Your last four weeks</Text>
               <PunchCard days={data.attendance} maxWidth={240} />
             </VStack>
             {data.renewsTo && <Text type="supporting" color="secondary">Renewed: your next plan continues from {formatDateIST(m.endAt + DAY_MS)}.</Text>}
-            {m.duesPaise > 0 && data.duesUpi && (
+            {data.duesUpi && (
               <HStack gap={2} wrap="wrap">
-                <Button label={`Pay ${formatINR(m.duesPaise)} by UPI`} variant="primary" href={data.duesUpi} />
-                {data.gym.isDemo && <Button label="Demo: mark as paid" variant="ghost" clickAction={() => act(() => post(`/api/public/member/${token}/pay`, {}), "Payment received. Receipt sent on WhatsApp.")} />}
+                <Button label={`Pay ${formatINR(data.duesPaise)} by UPI`} variant="primary" href={data.duesUpi} />
+                {data.gym.isDemo && <Button label="Demo: mark as paid" variant="ghost" clickAction={() => act(() => post(`/api/public/member/${token}/pay`, {}), "Demo payment recorded. The receipt is in the demo outbox, not sent.")} />}
               </HStack>
             )}
           </VStack>
@@ -109,20 +136,20 @@ export function MemberPage({ token, data }: { token: string; data: MemberPageDat
       <VStack gap={3}>
         <Heading level={2}>{m ? "Renew" : "Join"}</Heading>
         <Text type="supporting" color="secondary">
-          Prices include GST. Paying opens your UPI app (GPay, PhonePe, Paytm, BHIM) with the amount filled in.
+          {data.plans.some((p) => p.gstPaise > 0) ? "Prices include GST. " : ""}Paying opens your UPI app (GPay, PhonePe, Paytm, BHIM) with the amount filled in.
           {data.gym.isDemo ? " In the demo, use the demo button to simulate the payment going through." : " The desk confirms your payment."}
         </Text>
         <List hasDividers>
           {data.plans.map((p) => (
             <ListItem
               key={p.id}
-              label={`${p.name} · ${formatINR(p.totalPaise)}`}
-              description={`${p.durationDays} days`}
+              label={p.name}
+              description={`${formatINR(p.totalPaise)} · ${p.durationDays} days`}
               endContent={
                 <HStack gap={2}>
                   <Button label="Pay by UPI" size="sm" variant="primary" href={p.upi} />
                   {data.gym.isDemo && (
-                    <Button label="Demo: paid" size="sm" variant="ghost" clickAction={() => act(() => post(`/api/public/member/${token}/pay`, { planId: p.id }), `${p.name} plan active. Receipt sent on WhatsApp.`)} />
+                    <Button label="Demo: paid" size="sm" variant="ghost" clickAction={() => act(() => post(`/api/public/member/${token}/pay`, { planId: p.id }), `${p.name} plan active (demo payment). The receipt is in the demo outbox, not sent.`)} />
                   )}
                 </HStack>
               }

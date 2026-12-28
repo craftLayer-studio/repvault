@@ -16,6 +16,8 @@ export type PlanOption = {
   name: string;
   durationDays: number;
   totalPaise: number;
+  /** GST inside the total; 0 when the gym charges none. */
+  gstPaise: number;
 }
 
 export type PayMode = "upi" | "cash" | "card";
@@ -55,7 +57,7 @@ export function SellPanel({
         <Heading level={3}>{title}</Heading>
         <Selector
           label="Plan"
-          options={plans.map((p) => ({ value: p.id, label: `${p.name} · ${p.durationDays} days · ${formatINR(p.totalPaise)} incl. GST` }))}
+          options={plans.map((p) => ({ value: p.id, label: `${p.name} · ${p.durationDays} days · ${formatINR(p.totalPaise)}${p.gstPaise > 0 ? " incl. GST" : ""}` }))}
           value={planId}
           onChange={(v) => {
             if (!v) return;

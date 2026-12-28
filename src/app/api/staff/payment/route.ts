@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     return recordPayment(await getDb(), {
       orgId: s.orgId,
       staffId: s.staffId,
-      membershipId: str(body, "membershipId", 64),
+      customerId: str(body, "customerId", 64),
       amountPaise: int(body, "amountPaise", 1, 100_000_000),
       mode: oneOf(body, "mode", ["upi", "cash", "card"] as const),
     });

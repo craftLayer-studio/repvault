@@ -1,14 +1,18 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import {
-  addGst,
+  allocatePayment,
   daysToExpiry,
   dues,
   freeze,
+  isFrozen,
+  memberDues,
   membershipStatus,
   periodFor,
+  planPrice,
   receiptText,
   renewalFirstDay,
   welcomeText,
+  type MembershipBill,
   type MembershipPeriod,
   type MembershipStatus,
 } from "@/domain";
@@ -32,15 +36,24 @@ export const toPeriod = (m: Membership): MembershipPeriod => ({
   frozenUntil: m.frozenUntil?.getTime() ?? null,
 });
 
+const toBill = (m: Membership): MembershipBill => ({ id: m.id, startAt: m.startAt.getTime(), totalPaise: m.totalPaise, paidPaise: m.paidPaise });
+
+/** What a member owes, given all their memberships. Every screen and message takes dues from here. */
+export const duesOf = (ms: readonly Membership[]): number => memberDues(ms.map(toBill));
+
 export interface MembershipSummary {
   id: string;
+  planId: string;
   planName: string;
   startAt: number;
   endAt: number;
   status: MembershipStatus;
   daysToExpiry: number;
+  /** While frozen: the first day the member may train again. */
+  frozenUntil: number | null;
   totalPaise: number;
   paidPaise: number;
+  /** Due on this membership alone; what the member owes in all is `duesOf`. */
   duesPaise: number;
 }
 
@@ -48,15 +61,22 @@ export function summarize(m: Membership, now: number): MembershipSummary {
   const p = toPeriod(m);
   return {
     id: m.id,
+    planId: m.planId,
     planName: m.planName,
     startAt: p.startAt,
     endAt: p.endAt,
     status: membershipStatus(p, now),
     daysToExpiry: daysToExpiry(p, now),
+    frozenUntil: isFrozen(p, now) ? p.frozenUntil! : null,
     totalPaise: m.totalPaise,
     paidPaise: m.paidPaise,
     duesPaise: dues(m.totalPaise, m.paidPaise),
   };
+}
+
+/** What one member owes over every membership, current or expired. */
+export async function customerDues(db: Db | Tx, orgId: string, customerId: string): Promise<number> {
+  return duesOf(await db.select().from(memberships).where(and(eq(memberships.orgId, orgId), eq(memberships.customerId, customerId))));
 }
 
 /** The membership with the latest end date (the one renewals extend from). */
@@ -161,7 +181,7 @@ export interface SellInput {
 }
 
 /**
- * Sell a new membership or a renewal. The price comes from the plan (plus GST), never the client.
+ * Sell a new membership or a renewal. The price comes from the plan (`planPrice`), never the client.
  * Renewals start the day after the current one ends, so early renewers lose nothing.
  */
 export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now()) {
@@ -205,7 +225,7 @@ export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now(
       throw new StoreError(400, "Pick a member or enter a new one");
     }
 
-    const { total } = addGst(plan.pricePaise, plan.gstBp);
+    const { total } = planPrice(org, plan);
     if (!Number.isInteger(input.paidPaise) || input.paidPaise < 0 || input.paidPaise > total) {
       throw new StoreError(400, `Amount paid must be between ₹0 and the plan total`);
     }
@@ -241,35 +261,54 @@ export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now(
       invoiceNo = await insertPayment(tx, org, { customerId: customer.id, membershipId: m.id, amount: input.paidPaise, mode: input.mode, staffId: input.staffId }, now);
     }
     if (isRenewal && invoiceNo) {
-      await messageCustomer(tx, org, customer, { template: "payment_receipt", category: "utility", body: receiptText({ name: customer.name, gym: org.name, amount: input.paidPaise, invoiceNo, endAt: period.endAt }) }, now);
+      await messageCustomer(tx, org, customer, { template: "payment_receipt", category: "utility", body: receiptText({ name: customer.name, gym: org.name, amount: input.paidPaise, invoiceNos: [invoiceNo], endAt: period.endAt }) }, now);
     } else if (!isRenewal) {
-      await messageCustomer(tx, org, customer, { template: "welcome", category: "utility", body: welcomeText({ name: customer.name, gym: org.name, plan: plan.name, endAt: period.endAt }) }, now);
+      await messageCustomer(tx, org, customer, { template: "welcome", category: "utility", body: welcomeText({ name: customer.name, gym: org.name, plan: plan.name, endAt: period.endAt, link: memberLink(customer) }) }, now);
     }
     return { membership: summarize(m, nowMs), customerId: customer.id, invoiceNo, isRenewal };
   });
 }
 
-/** Record a part-payment against outstanding dues. */
+/**
+ * Record a payment against everything a member owes, oldest due first. A payment that spans several
+ * memberships becomes one numbered payment row per membership, all or nothing.
+ */
 export async function recordPayment(
   db: Db,
-  input: { orgId: string; membershipId: string; amountPaise: number; mode: PaymentMode; staffId?: string },
+  input: { orgId: string; customerId: string; amountPaise: number; mode: PaymentMode; staffId?: string },
   nowMs = Date.now(),
 ) {
   const now = new Date(nowMs);
   return db.transaction(async (tx) => {
     const org = await orgById(tx, input.orgId);
-    const [m] = await tx.select().from(memberships).where(and(eq(memberships.orgId, org.id), eq(memberships.id, input.membershipId)));
-    if (!m) throw notFound("Membership");
-    const owed = dues(m.totalPaise, m.paidPaise);
-    if (owed === 0) throw new StoreError(409, "Nothing is due on this membership");
-    if (!Number.isInteger(input.amountPaise) || input.amountPaise < 1 || input.amountPaise > owed) {
-      throw new StoreError(400, "Amount must be more than ₹0 and no more than the dues");
+    const customer = await customerById(tx, org.id, input.customerId);
+    // Locked, so two payments taken at the same moment cannot both clear the same due.
+    const ms = await tx
+      .select()
+      .from(memberships)
+      .where(and(eq(memberships.orgId, org.id), eq(memberships.customerId, customer.id)))
+      .orderBy(asc(memberships.startAt))
+      .for("update");
+    const owed = duesOf(ms);
+    if (owed === 0) throw new StoreError(409, "Nothing is due from this member");
+    let parts: ReturnType<typeof allocatePayment>;
+    try {
+      parts = allocatePayment(ms.map(toBill), input.amountPaise);
+    } catch (err) {
+      throw new StoreError(400, (err as Error).message);
     }
-    await tx.update(memberships).set({ paidPaise: sql`${memberships.paidPaise} + ${input.amountPaise}` }).where(eq(memberships.id, m.id));
-    const invoiceNo = await insertPayment(tx, org, { customerId: m.customerId, membershipId: m.id, amount: input.amountPaise, mode: input.mode, staffId: input.staffId }, now);
-    const customer = await customerById(tx, org.id, m.customerId);
-    await messageCustomer(tx, org, customer, { template: "payment_receipt", category: "utility", body: receiptText({ name: customer.name, gym: org.name, amount: input.amountPaise, invoiceNo, endAt: m.endAt.getTime() }) }, now);
-    return { invoiceNo, duesPaise: owed - input.amountPaise };
+    const invoiceNos: string[] = [];
+    for (const part of parts) {
+      await tx
+        .update(memberships)
+        .set({ paidPaise: sql`${memberships.paidPaise} + ${part.amount}` })
+        .where(and(eq(memberships.orgId, org.id), eq(memberships.id, part.id)));
+      invoiceNos.push(await insertPayment(tx, org, { customerId: customer.id, membershipId: part.id, amount: part.amount, mode: input.mode, staffId: input.staffId }, now));
+    }
+    const lastDay = Math.max(...ms.map((m) => m.endAt.getTime()));
+    const endAt = daysToExpiry({ endAt: lastDay }, nowMs) < 0 ? null : lastDay;
+    await messageCustomer(tx, org, customer, { template: "payment_receipt", category: "utility", body: receiptText({ name: customer.name, gym: org.name, amount: input.amountPaise, invoiceNos, endAt }) }, now);
+    return { invoiceNos, duesPaise: owed - input.amountPaise };
   });
 }
 
@@ -299,11 +338,8 @@ export async function simulateMemberPayment(db: Db, accessToken: string, planId:
   if (!c) throw notFound("Member");
   if (planId) {
     const plan = await planById(db, c.orgId, planId);
-    const { total } = addGst(plan.pricePaise, plan.gstBp);
+    const { total } = planPrice(await orgById(db, c.orgId), plan);
     return sellMembership(db, { orgId: c.orgId, customerId: c.id, planId, paidPaise: total, mode: "upi" }, nowMs);
   }
-  const m = await currentMembership(db, c.orgId, c.id, nowMs);
-  if (!m) throw new StoreError(409, "No membership to pay for");
-  const owed = dues(m.totalPaise, m.paidPaise);
-  return recordPayment(db, { orgId: c.orgId, membershipId: m.id, amountPaise: owed, mode: "upi" }, nowMs);
+  return recordPayment(db, { orgId: c.orgId, customerId: c.id, amountPaise: await customerDues(db, c.orgId, c.id), mode: "upi" }, nowMs);
 }

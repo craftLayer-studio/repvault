@@ -4,7 +4,6 @@ import {
   canMoveLead,
   DAY_MS,
   daysToExpiry,
-  dues,
   membershipStatus,
   type ChurnAssessment,
   type LeadStage,
@@ -13,7 +12,7 @@ import type { Db } from "../db/client";
 import { checkIns, customers, memberships, riskActions, trialPasses } from "../db/schema";
 import { consentState } from "./customers";
 import { notFound, StoreError } from "./errors";
-import { summarize, toPeriod, type Membership, type MembershipSummary } from "./memberships";
+import { duesOf, summarize, toPeriod, type Membership, type MembershipSummary } from "./memberships";
 
 export interface MemberRow {
   id: string;
@@ -22,6 +21,8 @@ export interface MemberRow {
   accessToken: string;
   memberSince: number | null;
   membership: MembershipSummary | null;
+  /** Everything the member owes, over current and expired memberships. */
+  duesPaise: number;
   lastVisitAt: number | null;
 }
 
@@ -66,7 +67,6 @@ export async function listMembers(db: Db, orgId: string, nowMs = Date.now()): Pr
       summary.daysToExpiry = daysToExpiry(combined, nowMs);
       summary.status = membershipStatus(combined, nowMs);
     }
-    if (summary) summary.duesPaise = mine.reduce((s, x) => s + dues(x.totalPaise, x.paidPaise), 0);
     return {
       id: p.id,
       name: p.name,
@@ -74,6 +74,7 @@ export async function listMembers(db: Db, orgId: string, nowMs = Date.now()): Pr
       accessToken: p.accessToken,
       memberSince: p.memberSince?.getTime() ?? null,
       membership: summary,
+      duesPaise: duesOf(mine),
       lastVisitAt: lastBy.get(p.id) ?? null,
     };
   });

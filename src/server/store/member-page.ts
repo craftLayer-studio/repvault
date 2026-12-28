@@ -1,9 +1,9 @@
 import { and, asc, eq, gte } from "drizzle-orm";
-import { addGst, attendanceDays, daysToExpiry, membershipStatus, startOfDayIST, type ConsentPurpose } from "@/domain";
+import { attendanceDays, daysToExpiry, membershipStatus, OUTBOX_STATUS_TEXT, planPrice, startOfDayIST, type ConsentPurpose } from "@/domain";
 import type { Db } from "../db/client";
 import { checkIns, customers, ptSessions, staff } from "../db/schema";
 import { consentState, customerByAccessToken, recordConsent } from "./customers";
-import { currentMembership, latestMembership, listPlans, summarize, toPeriod, upiLink } from "./memberships";
+import { currentMembership, customerDues, latestMembership, listPlans, summarize, toPeriod, upiLink } from "./memberships";
 import { orgById } from "./org";
 import { listTrainers } from "./pt";
 
@@ -22,10 +22,11 @@ export async function memberPage(db: Db, accessToken: string, nowMs = Date.now()
     summary.daysToExpiry = daysToExpiry(combined, nowMs);
   }
   const plans = (await listPlans(db, org.id)).map((p) => {
-    const { total } = addGst(p.pricePaise, p.gstBp);
-    return { id: p.id, name: p.name, durationDays: p.durationDays, totalPaise: total, upi: upiLink(org, total, `${p.name} - ${c.name}`.slice(0, 80), c.id.slice(-12)) };
+    const { gst, total } = planPrice(org, p);
+    return { id: p.id, name: p.name, durationDays: p.durationDays, totalPaise: total, gstPaise: gst, upi: upiLink(org, total, `${p.name} - ${c.name}`.slice(0, 80), c.id.slice(-12)) };
   });
-  const duesUpi = summary && summary.duesPaise > 0 ? upiLink(org, summary.duesPaise, `Dues - ${c.name}`.slice(0, 80), c.id.slice(-12)) : null;
+  const duesPaise = await customerDues(db, org.id, c.id);
+  const duesUpi = duesPaise > 0 ? upiLink(org, duesPaise, `Dues - ${c.name}`.slice(0, 80), c.id.slice(-12)) : null;
   const visits = await db
     .select({ at: checkIns.at })
     .from(checkIns)
@@ -38,9 +39,12 @@ export async function memberPage(db: Db, accessToken: string, nowMs = Date.now()
     .orderBy(asc(ptSessions.startsAt));
   return {
     gym: { name: org.name, city: org.city, isDemo: org.isDemo, whatsapp: org.whatsapp },
+    /** Demo only: a real gym's entrance code stays on its wall. */
+    demoCheckinPath: org.isDemo ? `/c/${org.checkinToken}` : null,
     member: { name: c.name, kind: c.kind, phoneLast4: c.phone.slice(-4) },
     membership: summary,
     renewsTo,
+    duesPaise,
     duesUpi,
     plans,
     visitsLast30: visits.length,
@@ -72,7 +76,7 @@ export async function exportCustomer(db: Db, orgId: string, customerId: string) 
     payments: await db.select().from(payments).where(where(payments)),
     checkIns: await db.select().from(checkIns).where(where(checkIns)),
     trialPasses: await db.select().from(trialPasses).where(where(trialPasses)),
-    messages: await db.select().from(outbox).where(where(outbox)),
+    messages: (await db.select().from(outbox).where(where(outbox))).map((m) => ({ ...m, status: OUTBOX_STATUS_TEXT[m.status] })),
   };
 }
 

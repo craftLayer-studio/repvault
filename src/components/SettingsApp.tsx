@@ -18,7 +18,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { useImperativeAlertDialog } from "@astryxdesign/core/AlertDialog";
-import { addGst, formatINR, formatPhone } from "@/domain";
+import { chargesGst, formatINR, formatPhone, planPrice } from "@/domain";
 import { post } from "@/lib/client";
 import { useAction } from "./useAction";
 
@@ -38,7 +38,7 @@ export function SettingsApp({
   plans,
   people,
 }: {
-  org: { name: string; city: string; address: string; upiVpa: string; whatsapp: string; isDemo: boolean; checkinUrl: string; trialUrl: string };
+  org: { name: string; city: string; address: string; gstin: string | null; upiVpa: string; whatsapp: string; isDemo: boolean; checkinUrl: string; trialUrl: string };
   plans: PlanRow[];
   people: { id: string; name: string; phone: string }[];
 }) {
@@ -48,6 +48,7 @@ export function SettingsApp({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [personId, setPersonId] = useState<string | null>(null);
   const person = people.find((p) => p.id === personId);
+  const hasGst = chargesGst(org);
 
   return (
     <VStack gap={6}>
@@ -65,6 +66,7 @@ export function SettingsApp({
               <MetadataListItem label="Name">{org.name}</MetadataListItem>
               <MetadataListItem label="City">{org.city}</MetadataListItem>
               <MetadataListItem label="Address">{org.address}</MetadataListItem>
+              <MetadataListItem label="GSTIN">{hasGst ? org.gstin : "None, so no GST is charged"}</MetadataListItem>
               <MetadataListItem label="UPI ID">{org.upiVpa}</MetadataListItem>
               <MetadataListItem label="WhatsApp">{formatPhone(org.whatsapp)}</MetadataListItem>
             </MetadataList>
@@ -95,11 +97,15 @@ export function SettingsApp({
               <Grid columns={{ minWidth: 200, repeat: "fit" }} gap={3}>
                 <TextInput label="Name" value={draft.name} onChange={(v) => setDraft({ ...draft, name: v })} />
                 <NumberInput label="Duration" units="days" value={draft.durationDays} onChange={(v) => setDraft({ ...draft, durationDays: v })} min={1} max={730} isIntegerOnly />
-                <NumberInput label="Price before GST" units="₹" value={draft.price} onChange={(v) => setDraft({ ...draft, price: v })} min={1} max={100000} />
-                <Selector label="GST" options={[{ value: "0", label: "0%" }, { value: "500", label: "5%" }, { value: "1200", label: "12%" }, { value: "1800", label: "18%" }]} value={String(draft.gstBp)} onChange={(v) => v && setDraft({ ...draft, gstBp: Number(v) })} />
+                <NumberInput label={hasGst ? "Price before GST" : "Price"} units="₹" value={draft.price} onChange={(v) => setDraft({ ...draft, price: v })} min={1} max={100000} />
+                {hasGst && <Selector label="GST" options={[{ value: "0", label: "0%" }, { value: "500", label: "5%" }, { value: "1200", label: "12%" }, { value: "1800", label: "18%" }]} value={String(draft.gstBp)} onChange={(v) => v && setDraft({ ...draft, gstBp: Number(v) })} />}
               </Grid>
               <Switch label="On sale" value={draft.active} onChange={(v) => setDraft({ ...draft, active: v })} />
-              <Text type="supporting" color="secondary">Total {formatINR(addGst(Math.round(draft.price * 100), draft.gstBp).total)} incl. GST. Confirm the GST rate for gym services with your CA.</Text>
+              <Text type="supporting" color="secondary">
+                {hasGst
+                  ? `Total ${formatINR(planPrice(org, { pricePaise: Math.round(draft.price * 100), gstBp: draft.gstBp }).total)} incl. GST. Confirm the GST rate for gym services with your CA.`
+                  : "Members pay exactly this price. No GST is added, because the gym has no GSTIN."}
+              </Text>
               <HStack gap={2}>
                 <Button
                   label="Save plan"
@@ -121,7 +127,7 @@ export function SettingsApp({
             { key: "name", header: "Plan" },
             { key: "durationDays", header: "Days" },
             { key: "pricePaise", header: "Price", renderCell: (p) => formatINR(p.pricePaise) },
-            { key: "gstBp", header: "Total incl. GST", renderCell: (p) => `${formatINR(addGst(p.pricePaise, p.gstBp).total)} (${p.gstBp / 100}%)` },
+            ...(hasGst ? [{ key: "gstBp" as const, header: "Total incl. GST", renderCell: (p: PlanRow) => `${formatINR(planPrice(org, p).total)} (${p.gstBp / 100}%)` }] : []),
             { key: "active", header: "Status", renderCell: (p) => (p.active ? <Badge label="On sale" variant="success" /> : <Badge label="Hidden" />) },
             { key: "id", header: "", renderCell: (p) => <Button label="Edit" size="sm" onClick={() => setDraft({ id: p.id, name: p.name, durationDays: p.durationDays, price: p.pricePaise / 100, gstBp: p.gstBp, active: p.active })} /> },
           ]}
