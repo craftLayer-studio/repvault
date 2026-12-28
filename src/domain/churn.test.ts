@@ -42,4 +42,15 @@ describe("churn rules", () => {
     const mild = assessChurn({ memberSince: now - 120 * DAY_MS, checkIns: daysAgo(8), now });
     expect(idle.score).toBeGreaterThan(mild.score);
   });
+
+  it("leaves an imported member alone for 14 days, then counts idle days from the import or the last visit", () => {
+    const joined = now - 400 * DAY_MS;
+    const at = (days: number, visits: number[] = []) => assessChurn({ memberSince: joined, importedAt: now - days * DAY_MS, checkIns: visits, now });
+    expect(at(0).rules).toEqual([]);
+    expect(at(13).rules).toEqual([]);
+    expect(at(14).rules).toEqual(["no_visit_7d"]);
+    expect(at(14).score).toBe(114);
+    expect(at(20, daysAgo(3)).rules).toEqual([]);
+    expect(at(20, daysAgo(9)).rules).toEqual(["no_visit_7d"]);
+  });
 });

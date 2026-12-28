@@ -54,6 +54,15 @@ export function welcomeText(p: { name: string; gym: string; plan: string; endAt:
   return `Welcome to ${p.gym}, ${first(p.name)}! Your ${p.plan} membership runs till ${formatDateIST(p.endAt)}. Open your page once on this phone, then scan the entrance QR to check in with one tap: ${p.link}`;
 }
 
+/**
+ * What staff send with a member's own page link. A person who came in with an import has never seen our
+ * notice, so their first message says what the gym keeps and where to say no.
+ */
+export function pageLinkText(p: { name: string; gym: string; link: string; needsNotice: boolean }): string {
+  const notice = p.needsNotice ? ` ${p.gym} keeps your name, mobile number and membership dates to run your membership. On your page you choose which WhatsApp messages you get, or say no to all of them.` : "";
+  return `Hi ${first(p.name)}, this is your ${p.gym} page: ${p.link} Open it once on this phone and the entrance QR will check you in with one tap.${notice}`;
+}
+
 /** `amount` is null when the member's plan is no longer sold; the text then names no price. */
 export function renewalText(p: { stage: ReminderStage; name: string; gym: string; plan: string; endAt: number; amount: Paise | null; link: string }): string {
   const n = first(p.name);

@@ -1,5 +1,5 @@
 import { assertPaise, type Paise } from "./money";
-import { calendarDaysBetween, DAY_MS, startOfDayIST } from "./time";
+import { calendarDaysBetween, DAY_MS, istDateKey, parseIstDateKey, startOfDayIST } from "./time";
 
 /**
  * A membership covers whole IST calendar days. `startAt` is IST midnight of the first day and
@@ -23,6 +23,40 @@ export function periodFor(durationDays: number, firstDay: number): { startAt: nu
   if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3660) throw new Error("durationDays must be 1-3660");
   const startAt = startOfDayIST(firstDay);
   return { startAt, endAt: startAt + (durationDays - 1) * DAY_MS };
+}
+
+/** A plan's length: calendar months when set, else days. */
+export interface PlanLength {
+  durationDays: number;
+  durationMonths?: number | null;
+}
+
+/** Days a month plan is stored and sorted under. The real end date always comes from `planPeriod`. */
+export const daysForMonths = (months: number): number => (months % 12 === 0 ? (months / 12) * 365 : months * 30);
+
+/**
+ * Last valid day of `months` calendar months from `firstDay`: the day before the same date, or the
+ * last day of a month that has no such date (31 January plus one month ends on 28 February).
+ */
+function lastDayOfMonths(firstDay: number, months: number): number {
+  const [y, m, d] = istDateKey(firstDay).split("-").map(Number);
+  const daysInTarget = new Date(Date.UTC(y, m + months, 0)).getUTCDate();
+  const last = new Date(Date.UTC(y, m - 1 + months, d <= daysInTarget ? d - 1 : daysInTarget));
+  return parseIstDateKey(last.toISOString().slice(0, 10))!;
+}
+
+/** First and last valid day of a plan bought to start on `firstDay`. */
+export function planPeriod(plan: PlanLength, firstDay: number): { startAt: number; endAt: number } {
+  if (plan.durationMonths == null) return periodFor(plan.durationDays, firstDay);
+  if (!Number.isInteger(plan.durationMonths) || plan.durationMonths < 1 || plan.durationMonths > 120) throw new Error("durationMonths must be 1-120");
+  const startAt = startOfDayIST(firstDay);
+  return { startAt, endAt: lastDayOfMonths(startAt, plan.durationMonths) };
+}
+
+/** "3 months", or "45 days" for a plan counted in days. */
+export function planLengthText(plan: PlanLength): string {
+  const [n, unit] = plan.durationMonths == null ? [plan.durationDays, "day"] : [plan.durationMonths, "month"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 
 export function daysToExpiry(m: Pick<MembershipPeriod, "endAt">, now: number): number {

@@ -28,6 +28,30 @@ export function parseIstDateKey(key: string): number | null {
   return ms - IST_OFFSET_MINUTES * MINUTE_MS;
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** IST midnight of a real calendar date, or null when there is no such date (31 February). */
+function calendarDay(year: number, month: number, day: number): number | null {
+  if (year < 2000 || year > 2100) return null;
+  const at = new Date(Date.UTC(year, month - 1, day));
+  if (at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day) return null;
+  return at.getTime() - IST_OFFSET_MINUTES * MINUTE_MS;
+}
+
+/**
+ * A date as people type it in a register or a sheet, always day first: 5/1/2027, 05-01-27, 5 Jan 2027,
+ * or 2027-01-05. A time after the date is ignored. Null when it cannot be read as a real date.
+ */
+export function parseDayFirst(text: string): number | null {
+  const t = text.trim().replace(/[T ]\d{1,2}:\d{2}(:\d{2})?.*$/, "").replace(/\s*([/.-])\s*/g, "$1");
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+  if (iso) return calendarDay(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const m = /^(\d{1,2})[/. -](\d{1,2}|[a-z]{3,9})[/. -](\d{4}|\d{2})$/i.exec(t);
+  if (!m) return null;
+  const month = /^\d/.test(m[2]) ? Number(m[2]) : MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1;
+  return month === 0 ? null : calendarDay(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), month, Number(m[1]));
+}
+
 /** Epoch ms of the first instant of the IST calendar month containing `at`. */
 export function startOfMonthIST(at: number): number {
   const key = istDateKey(at);

@@ -2,6 +2,8 @@ export * from "./attendance";
 export * from "./churn";
 export * from "./consent";
 export * from "./dues";
+export * from "./gym";
+export * from "./import";
 export * from "./membership";
 export * from "./messages";
 export * from "./money";
