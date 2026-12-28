@@ -67,13 +67,13 @@ Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Po
 
 | Path | What lives there |
 |---|---|
-| `src/domain/` | Pure business rules: memberships and freeze, churn rules, reminder schedule, consent, trials, PT slots and commission, money (paise, GST), phone (E.164), IST time, UPI links, message templates. No React, Next or I/O. Unit tests next to each file. |
+| `src/domain/` | Pure business rules: memberships and freeze, churn rules, reminder schedule, consent, trials, PT slots and commission, money (paise, GST), plan prices, dues, phone (E.164), IST time, UPI links, message templates. No React, Next or I/O. Unit tests next to each file. |
 | `src/server/db/` | Drizzle schema, client (`getDb`: PGlite file DB or `DATABASE_URL`), demo seed. Migrations are in `drizzle/` (generated, committed). |
 | `src/server/store/` | Use cases and data access, each scoped by `org_id`. `store.test.ts` runs them against in-memory PGlite. |
 | `src/server/adapters/` | `messaging.ts` (simulated WhatsApp to the `outbox` table), `payments.ts` (UPI intent links). |
 | `src/server/` | `http.ts` (input parsing, JSON errors), `session.ts` (signed httpOnly staff cookie, `requireStaff`), `rate-limit.ts`, `pages.ts`, `qr.ts`. |
 | `src/app/api/` | Thin route handlers: `public/*` (QR pages, rate-limited, no login), `auth/*`, `staff/*`, `owner/*`, `demo/reset`, `demo/signin` (demo mode only: one tap into the demo gym by role). |
-| `src/app/` | Pages: `/` landing, `/demo`, `/c/[token]` check-in, `/t/[token]` trial, `/m/[token]` member page, `/login`, `/desk`, `/owner`, `/owner/messages`, `/owner/settings`, `/owner/qr`, `/pt`. |
+| `src/app/` | Pages: `/` landing, `/demo`, `/c/[token]` check-in, `/t/[token]` trial, `/m/[token]` member page (opening it links the phone), `/login`, `/desk`, `/owner`, `/owner/messages`, `/owner/settings`, `/owner/qr`, `/pt`. |
 | `src/components/` | Client components built from Astryx templates (dashboard, login-card, centered-hero, contact-form, shell-top-nav). `PunchCard.tsx` draws attendance as a punch card (the visual signature). |
 
 ### Commands
@@ -84,8 +84,13 @@ Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Po
 
 - Every business row has `org_id`; every query filters by it. Customers are unique per `(org_id, phone)` with phone in E.164.
 - Money is integer paise; GST in basis points. Prices and totals are computed on the server from the plan, never taken from the client.
+- `planPrice` (`src/domain/pricing.ts`) is the only place that decides GST: no GSTIN on the gym, no GST. Never call `addGst` for a plan elsewhere.
+- Dues belong to the person: `duesOf` / `customerDues` (`src/server/store/memberships.ts`) sum every membership, current or expired. A payment clears the oldest due first, with one numbered payment row per membership (`recordPayment`).
+- A phone number typed on a public page proves nothing. The reply is `SHOW_AT_DESK` for every number: no name, link, dues, cookie or check-in, and no hint whether it is known. Only opening `/m/<token>` links a phone (`src/server/member-cookie.ts`).
+- Check-in is refused for expired and frozen members (`checkInBlock`), at the QR and at the desk.
 - Times are `timestamptz` (UTC); membership days are IST calendar days (`endAt` = IST midnight of the last valid day).
 - Consent: two separate purposes (`service`, `marketing`), append-only `consent_records`, latest wins. Utility messages need `service`, marketing needs `marketing`. Messages without consent are logged as `skipped_no_consent`, never sent.
+- Nothing leaves the app yet: an outbox row with status `sent` was only prepared. Screens show `OUTBOX_STATUS_TEXT`, and never say "sent" unless a person confirmed it.
 - Automated messages carry a `dedupe_key` so re-running reminders never double-sends.
 - Staff actions call `requireStaff([...roles])` on the server and `assertSameOrigin`. Public QR endpoints are rate-limited; QR and member tokens are 128-bit random.
 - UI: Astryx components and tokens only. No raw `div`/`span` layout, no hex or px, no Tailwind. Read props with `pnpm exec astryx component <Name>`.

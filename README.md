@@ -49,7 +49,7 @@ The app runs on Cloudflare Workers through [OpenNext](https://opennext.js.org/cl
 
 RepVault stores no uploads, so there is no R2 binding.
 
-**Vars:** `APP_URL=https://repvault.craftlayer.store`. Optional: `DEMO_MODE` (default `on`, which shows staff OTPs on screen; `off` also makes a missing `SESSION_SECRET` a hard error).
+**Vars:** `APP_URL=https://repvault.craftlayer.store`. Optional: `DEMO_MODE` (default `on`, which shows the demo gym's staff OTPs on screen, never another gym's; `off` also makes a missing `SESSION_SECRET` a hard error).
 
 **Secrets** (`wrangler secret put <NAME>`): `SESSION_SECRET` (32+ random characters, signs the staff session cookie; without it the app falls back to an insecure dev secret).
 
@@ -65,24 +65,24 @@ DATABASE_URL=postgres://... pnpm db:seed
 The demo gym is **Kesari Forge Fitness (Demo)**, a fictional gym in Indore with about 45 members, 5 walk-in leads, 2 trainers and 5 weeks of check-ins. All data is generated relative to today.
 
 1. Open `/` and click **Try the demo** (`/demo`), or **Open the owner dashboard** to go straight in. The demo hub signs you in as owner, front desk or trainer in one tap (demo mode only), and links the entrance QR, walk-in QR, sample member pages and staff phones.
-2. **Walk-in QR** (`/t/<token>`): enter a name and any Indian mobile number. Both consent boxes start unticked. You get a trial pass; with the "updates" box ticked, the pass also goes to the simulated WhatsApp outbox.
-3. **Entrance QR** (`/c/<token>`): check in with the same phone (the device is remembered, so the next scan is one tap), or with a member phone from `/demo`. Expired members get a renew link instead.
+2. **Walk-in QR** (`/t/<token>`): enter a name and any Indian mobile number. Both consent boxes start unticked. Every number, known or not, gets the same answer: "Please show this at the desk." Tap **Demo: open the front desk**: the new lead and its pass code are under Walk-in leads, where **Check in** starts the free day. With the "updates" box ticked, a pass message is also prepared in the outbox.
+3. **Entrance QR** (`/c/<token>`): on `/demo`, open a member's page. That links this browser to the member, as it would link their own phone. Tap **Demo: go to the entrance**, then **Check in as ...**: one tap. Expired members get a renew link instead, and frozen members are told when they can come back. A number typed at the entrance checks nobody in and only gets "Please show this at the desk."
 4. **Staff sign-in** (`/login`): owner `+91 98110 00001`, front desk `+91 98110 00002`, trainer `+91 98110 00003`, all listed on the sign-in screen. Tap one: the OTP is shown on screen and filled in (demo mode). The demo staff phones are shared by every visitor, so they are rate-limited per IP, not per phone.
-5. **Front desk** (`/desk`): live attendance (refreshes every 10 s), the new lead appears under Walk-in leads; sell a plan to convert it, take part-payments, freeze, or add a new member.
-6. **Owner dashboard** (`/owner`): active members, expiring in 7 days, revenue this month, check-ins and the 14-day attendance trend, peak hours, and the at-risk list with Nudge / Call / Dismiss. **Send today's reminders** runs the renewal and dues automation.
-7. **Messages** (`/owner/messages`): every simulated WhatsApp, with consent-skipped messages marked.
-8. **Member page** (`/m/<token>`, the link inside every WhatsApp): renew with a UPI intent link (`upi://pay?...`), "Demo: paid" simulates the payment, book a PT slot, and switch WhatsApp consent on or off.
+5. **Front desk** (`/desk`): live attendance (refreshes every 10 s), the new lead appears under Walk-in leads; check it in or sell a plan to convert it. Check members in, take part-payments (the oldest due is cleared first, on expired plans too), freeze, pass on a member's page link by WhatsApp, or add a new member.
+6. **Owner dashboard** (`/owner`): active members, expiring in 7 days, revenue this month, check-ins and the 14-day attendance trend, peak hours, and the at-risk list with Nudge / Call / Dismiss. **Prepare today's reminders** runs the renewal and dues automation.
+7. **Messages** (`/owner/messages`): every WhatsApp message the app prepared, marked "Prepared (demo, not sent)", with consent-skipped messages marked too. Nothing leaves the app.
+8. **Member page** (`/m/<token>`, a private link): opening it links the phone for one-tap check-in. Renew with a UPI intent link (`upi://pay?...`), "Demo: paid" simulates the payment, book a PT slot, and switch WhatsApp consent on or off.
 9. **PT sessions** (`/pt`): book for a member, mark done / no-show, and see trainer commission for the month.
-10. **Settings** (`/owner/settings`): plans and GST, printable QR sheet (`/owner/qr`), DPDP data export and erase, and demo reset.
+10. **Settings** (`/owner/settings`): plans, printable QR sheet (`/owner/qr`), DPDP data export and erase, and demo reset.
 
 ## Features: built vs planned
 
 | ID | Feature | Status |
 |---|---|---|
-| R2 | Entrance QR check-in, desk check-in, live attendance | Built |
-| R3 | Walk-in trial QR, consented phone capture, lead pipeline | Built |
-| R4 | Plans with GST, part-payments and dues, freeze, invoice numbers | Built (invoice PDF not built) |
-| R5 | WhatsApp renewal (T-7, T-3, T-0, T+3, T+10 win-back) and dues reminders with UPI link | Built, simulated outbox |
+| R2 | Entrance QR check-in from a linked phone, desk check-in, live attendance | Built (a typed number goes to the desk; desk confirmation cards and a changing code are planned) |
+| R3 | Walk-in trial QR, consented phone capture, lead pipeline | Built (the desk checks walk-ins in) |
+| R4 | Plans, GST only for gyms with a GSTIN, part-payments, dues over current and expired plans, freeze, invoice numbers | Built (invoice PDF and editing the GSTIN in Settings not built) |
+| R5 | WhatsApp renewal (T-7, T-3, T-0, T+3, T+10 win-back) and dues reminders with UPI link | Built, prepared in the outbox, not sent |
 | R6 | Rule-based churn alerts and at-risk list with outreach log | Built |
 | R7 | Owner dashboard: active, expiring, revenue, attendance trend, peak hours, leads | Built |
 | R8 | DPDP consent (two separate opt-ins, notice version), opt-out, export, erase | Built |
@@ -90,7 +90,7 @@ The demo gym is **Kesari Forge Fitness (Demo)**, a fictional gym in Indore with 
 | R1 | Setup wizard and Excel import | Not built (plans editable in Settings; demo is seeded) |
 | R10-R20 | Class booking, diet plans, reviews, referrals, campaigns, challenges, turnstiles, multi-branch | Planned |
 
-Integrations are adapters: `simulated` WhatsApp writes to the `outbox` table; payments use free UPI intent links, confirmed at the desk (or by the demo button). No real API keys or third-party calls.
+Integrations are adapters: `simulated` WhatsApp writes to the `outbox` table and sends nothing (rows are stored with the status `sent`, and people read "Prepared (demo, not sent)"); payments use free UPI intent links, confirmed at the desk (or by the demo button). No real API keys or third-party calls.
 
 Contact: [repvault@craftlayer.store](mailto:repvault@craftlayer.store) (product), [hello@craftlayer.store](mailto:hello@craftlayer.store) (general), [licensing@craftlayer.store](mailto:licensing@craftlayer.store) (commercial licences). Company site: [craftlayer.store](https://craftlayer.store).
 

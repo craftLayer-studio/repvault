@@ -20,7 +20,7 @@ QR-first member engine for independent Indian gyms and studios: entrance QR chec
 ## What success looks like
 
 - A prospect lands on a working screen in one or two taps and sees their own gym's problem solved (who is about to quit).
-- A member checks in within one tap on a remembered phone.
+- A member checks in within one tap on a linked phone (linked by opening their own page).
 - The owner knows the three jobs of the day (renew, rescue, call) without reading charts.
 
 ## Constraints
