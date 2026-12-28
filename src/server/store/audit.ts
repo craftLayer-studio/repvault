@@ -5,6 +5,7 @@ import { newId } from "./ids";
 
 const ACTION_LABEL = {
   discount_over_limit: "Discount over the desk limit",
+  joining_fee_waived: "Joining fee waived",
   write_off: "Due written off",
   write_off_undone: "Write-off taken back",
   payment_cancelled: "Payment cancelled",
@@ -25,9 +26,14 @@ export interface AuditEntry {
   reason: string;
 }
 
-/** Add one line to the log. There is no function that changes or removes a line. */
+/** Add one line to the log. No function changes or removes a line; erasing a person only clears the typed reasons. */
 export async function logAudit(tx: Db | Tx, orgId: string, entry: AuditEntry, now: Date): Promise<void> {
   await tx.insert(auditLog).values({ id: newId("aud"), orgId, createdAt: now, ...entry });
+}
+
+/** Staff type reasons freely, so they can name the person. The line itself stays. */
+export async function clearReasons(tx: Db | Tx, orgId: string, entityIds: readonly string[]): Promise<void> {
+  if (entityIds.length) await tx.update(auditLog).set({ reason: null }).where(and(eq(auditLog.orgId, orgId), inArray(auditLog.entityId, [...entityIds])));
 }
 
 type Entry = typeof auditLog.$inferSelect;
@@ -46,7 +52,7 @@ export interface AuditLine {
 
 /** The figure each kind of line is about. */
 function amountOf(l: Entry): number | null {
-  const figure = { discount_over_limit: l.after?.discountPaise, write_off: l.before?.duePaise, write_off_undone: l.after?.duePaise, payment_cancelled: l.before?.amountPaise, refund: l.after?.amountPaise, day_reopened: null }[l.action as AuditAction];
+  const figure = { discount_over_limit: l.after?.discountPaise, joining_fee_waived: l.after?.waivedPaise, write_off: l.before?.duePaise, write_off_undone: l.after?.duePaise, payment_cancelled: l.before?.amountPaise, refund: l.after?.amountPaise, day_reopened: null }[l.action as AuditAction];
   return typeof figure === "number" ? figure : null;
 }
 

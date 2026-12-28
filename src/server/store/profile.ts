@@ -3,6 +3,7 @@ import { billDue, billDueDay, bonusText, cancelBlock } from "@/domain";
 import type { Db } from "../db/client";
 import { memberships, payments, refunds, staff } from "../db/schema";
 import { auditOfMember } from "./audit";
+import { hasAnsweredConsent } from "./customers";
 import { listPapers } from "./documents";
 import { duesOf, summarize, toBill } from "./memberships";
 import { listMembers } from "./roster";
@@ -19,18 +20,21 @@ export async function memberProfile(db: Db, orgId: string, customerId: string, v
   const person = (await listMembers(db, orgId, nowMs)).find((m) => m.id === customerId);
   if (!person) throw notFound("Member");
   const mine = and(eq(memberships.orgId, orgId), eq(memberships.customerId, customerId));
-  const [plans, paid, papers, people, history] = await Promise.all([
+  const [plans, paid, papers, people, history, isAsked] = await Promise.all([
     db.select().from(memberships).where(mine).orderBy(desc(memberships.startAt)),
     db.select().from(payments).where(and(eq(payments.orgId, orgId), eq(payments.customerId, customerId))).orderBy(desc(payments.paidAt), desc(payments.invoiceNo)),
     listPapers(db, orgId, customerId),
     db.select({ id: staff.id, name: staff.name }).from(staff).where(eq(staff.orgId, orgId)),
     auditOfMember(db, orgId, customerId),
+    hasAnsweredConsent(db, orgId, customerId),
   ]);
   const back = paid.length ? await db.select().from(refunds).where(and(eq(refunds.orgId, orgId), inArray(refunds.paymentId, paid.map((p) => p.id)))).orderBy(refunds.createdAt) : [];
   const staffName = (id: string | null) => people.find((p) => p.id === id)?.name ?? null;
   return {
     person,
     duesPaise: duesOf(plans),
+    /** They never said yes or no to messages, so the desk can ask. */
+    needsConsentAnswer: !isAsked,
     plans: plans.map((m) => ({
       ...summarize(m, nowMs),
       planPaise: m.totalPaise + m.discountPaise - m.admissionPaise,

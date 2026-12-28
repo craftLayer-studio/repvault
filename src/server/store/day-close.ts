@@ -135,6 +135,8 @@ export async function daySheet(db: Db, orgId: string, staffId: string, day: numb
     isToday: day === today,
     close: close && closeView(close),
     openingPaise: before?.openingPaise ?? last?.countedPaise ?? 0,
+    /** What this person counted at their last close. Starting with another amount needs a note. */
+    lastCountPaise: last?.countedPaise ?? null,
     ...cash,
     lines,
     toMatch,
@@ -156,6 +158,20 @@ export interface CloseInput {
   shownExpectedPaise: number;
 }
 
+/** Opening cash that is not the last count can hide a shortage, so it needs a reason, and the owner sees both amounts. */
+async function openingNote(tx: Tx, input: CloseInput): Promise<string | null> {
+  const [last] = await tx
+    .select({ countedPaise: dayCloses.countedPaise })
+    .from(dayCloses)
+    .where(and(eq(dayCloses.orgId, input.orgId), eq(dayCloses.staffId, input.staffId), lt(dayCloses.day, new Date(input.day)), isNull(dayCloses.reopenedAt)))
+    .orderBy(desc(dayCloses.day))
+    .limit(1);
+  if (!last || last.countedPaise === input.openingPaise) return input.note || null;
+  const gap = `Started with ${formatINR(input.openingPaise)}, but the last count was ${formatINR(last.countedPaise)}.`;
+  if (!input.note) throw new StoreError(400, `${gap} Write what happened to the difference.`);
+  return `${gap} ${input.note}`;
+}
+
 /** Save one person's cash count for a day. A difference is saved as it is; nothing evens it out. */
 export async function closeDay(db: Db, input: CloseInput, nowMs = Date.now()) {
   const { orgId, staffId, day } = input;
@@ -167,9 +183,10 @@ export async function closeDay(db: Db, input: CloseInput, nowMs = Date.now()) {
     if (await standingClose(tx, orgId, staffId, day)) throw new StoreError(409, `${formatDateIST(day)} is already closed. The owner can reopen it under Collections.`);
     const expectedPaise = expectedCash({ ...input, ...(await cashOfDay(tx, orgId, staffId, day)) });
     if (expectedPaise !== input.shownExpectedPaise) throw new StoreError(409, `Another entry was saved in the meantime. There should now be ${formatINR(expectedPaise)} in the drawer. Reload the page and check it again.`);
+    const note = await openingNote(tx, input);
     const [row] = await tx
       .insert(dayCloses)
-      .values({ id: newId("day"), orgId, staffId, day: new Date(day), openingPaise: input.openingPaise, expectedPaise, countedPaise: input.countedPaise, handedOverPaise: input.handedOverPaise, note: input.note ?? null, closedAt: new Date(nowMs) })
+      .values({ id: newId("day"), orgId, staffId, day: new Date(day), openingPaise: input.openingPaise, expectedPaise, countedPaise: input.countedPaise, handedOverPaise: input.handedOverPaise, note, closedAt: new Date(nowMs) })
       .returning();
     return closeView(row);
   });

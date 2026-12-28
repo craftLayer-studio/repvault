@@ -6,7 +6,7 @@ import { checkIns, consentRecords, customers, importBatches, importRows, members
 import { resetDb } from "../db/seed";
 import { runDailyAutomations } from "./automations";
 import { deskCheckIn } from "./checkins";
-import { consentState } from "./customers";
+import { askConsentAtDesk, consentState } from "./customers";
 import { ownerDashboard } from "./dashboard";
 import { clearOldImportText, importMembers, listImports, previewImport, rowsToFixCsv, undoImport } from "./imports";
 import { eraseCustomer, memberSetConsent } from "./member-page";
@@ -14,6 +14,7 @@ import { recordPayment } from "./payments";
 import { sellMembership } from "./sales";
 import type { Org } from "./org";
 import { savePlan } from "./plans";
+import { memberProfile } from "./profile";
 import { atRiskMembers, listMembers } from "./roster";
 import { realGym } from "./test-gym";
 import { claimTrial } from "./trials";
@@ -131,6 +132,26 @@ describe("importing members", () => {
     expect(old.active).toBe(false);
     expect((await person("Neha Verma")).membership!.planName).toBe("Gold");
     await expect(sellMembership(db, { orgId: org.id, customerId: (await person("Neha Verma")).id, planId: old.id, payments: [] }, NOW)).rejects.toThrow(/no longer on sale/);
+  });
+
+  it("puts a second list with the same old plan on the plan that is already there", async () => {
+    await save(list("Rahul Sharma\t9876543210\tGold\t05/01/2027\t3000\t3000"), { planChoices: { gold: "old" } });
+    const second = list("Neha Verma\t9876543211\tgold\t05/02/2027\t3000\t3000");
+    expect((await previewImport(db, { orgId: org.id, rows: second, planChoices: {} }, NOW)).unknownPlans).toEqual([]);
+    await save(second);
+    expect(await db.select().from(plans).where(eq(plans.name, "Gold"))).toHaveLength(1);
+    expect((await person("Neha Verma")).membership!).toMatchObject({ planName: "Gold", status: "active" });
+  });
+
+  it("lets the desk ask an imported member once, and never change an answer", async () => {
+    await save(three());
+    const { id } = await person("Rahul Sharma");
+    const desk = { staffId: ownerId, isOwner: true };
+    expect((await memberProfile(db, org.id, id, desk, NOW)).needsConsentAnswer).toBe(true);
+    await expect(askConsentAtDesk(db, "org_other", id, { service: true, marketing: false })).rejects.toMatchObject({ status: 404 });
+    expect(await askConsentAtDesk(db, org.id, id, { service: true, marketing: false }, new Date(NOW))).toEqual({ service: true, marketing: false });
+    expect((await memberProfile(db, org.id, id, desk, NOW)).needsConsentAnswer).toBe(false);
+    await expect(askConsentAtDesk(db, org.id, id, { service: true, marketing: true })).rejects.toMatchObject({ status: 409 });
   });
 
   it("previews without saving anything", async () => {

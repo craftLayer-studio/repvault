@@ -73,6 +73,7 @@ describe("a sale", () => {
     expect(first.membership.totalPaise).toBe(1050000);
     expect((await sell({ planId: yearly.id, customerId: first.customerId }, NOW + HOUR_MS)).membership.totalPaise).toBe(1000000);
     expect((await sell({ planId: yearly.id, newCustomer: person("Ravi Jain"), waiveAdmission: true })).membership.totalPaise).toBe(1000000);
+    expect(await db.select().from(auditLog)).toMatchObject([{ action: "joining_fee_waived", after: { waivedPaise: expect.any(Number) } }]);
   });
 
   it("runs 12+2 from 1 January 2027 to 29 February 2028", async () => {

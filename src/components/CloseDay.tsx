@@ -26,6 +26,8 @@ export type DaySheetView = {
   isToday: boolean;
   close: { openingPaise: number; expectedPaise: number; countedPaise: number; handedOverPaise: number; differencePaise: number; note: string | null; closedAt: number } | null;
   openingPaise: number;
+  /** What this person counted at their last close. */
+  lastCountPaise: number | null;
   takenPaise: number;
   refundedPaise: number;
   lines: MoneyLineView[];
@@ -46,6 +48,7 @@ function CashForm({ sheet, run }: { sheet: DaySheetView; run: ReturnType<typeof 
   const expected = expectedCash({ ...money, takenPaise: sheet.takenPaise, refundedPaise: sheet.refundedPaise });
   const hasCount = counted !== null && !Number.isNaN(counted);
   const difference = paise(counted) - expected;
+  const isOtherStart = sheet.lastCountPaise !== null && sheet.lastCountPaise !== money.openingPaise;
 
   const ask = () =>
     alert.show({
@@ -63,7 +66,7 @@ function CashForm({ sheet, run }: { sheet: DaySheetView; run: ReturnType<typeof 
     <Card>
       <VStack gap={4}>
         <Heading level={2}>Your cash</Heading>
-        <NumberInput label="Cash you started with" description="What was in the drawer before the first payment." units="₹" value={opening} onChange={setOpening} min={0} />
+        <NumberInput label="Cash you started with" description={sheet.lastCountPaise === null ? "What was in the drawer before the first payment." : `You counted ${formatINR(sheet.lastCountPaise)} at your last close.`} units="₹" value={opening} onChange={setOpening} min={0} />
         <MetadataList>
           <MetadataListItem label="Cash taken">{formatINR(sheet.takenPaise)}</MetadataListItem>
           <MetadataListItem label="Cash given back">{formatINR(sheet.refundedPaise)}</MetadataListItem>
@@ -80,9 +83,13 @@ function CashForm({ sheet, run }: { sheet: DaySheetView; run: ReturnType<typeof 
             </MetadataListItem>
           )}
         </MetadataList>
-        {hasCount && difference !== 0 && <TextInput label="What happened?" description="The difference is saved as it is. A note helps the owner." value={note} onChange={setNote} isOptional />}
+        {isOtherStart ? (
+          <TextInput label="Why did you start with another amount?" description={`The last count was ${formatINR(sheet.lastCountPaise!)}. The owner sees both amounts and your note.`} value={note} onChange={setNote} isRequired />
+        ) : (
+          hasCount && difference !== 0 && <TextInput label="What happened?" description="The difference is saved as it is. A note helps the owner." value={note} onChange={setNote} isOptional />
+        )}
         <HStack>
-          <Button label="Close my day" variant="primary" isDisabled={!hasCount} onClick={ask} />
+          <Button label="Close my day" variant="primary" isDisabled={!hasCount || (isOtherStart && !note.trim())} onClick={ask} />
         </HStack>
       </VStack>
       {alert.element}

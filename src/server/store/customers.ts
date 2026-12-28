@@ -3,7 +3,7 @@ import { hasConsent, NOTICE_VERSION, purposeFor, type ConsentChannel, type Conse
 import type { Db, Tx } from "../db/client";
 import { consentRecords, customers } from "../db/schema";
 import { messaging } from "../adapters/messaging";
-import { notFound } from "./errors";
+import { notFound, StoreError } from "./errors";
 import { newId } from "./ids";
 import type { Org } from "./org";
 
@@ -61,6 +61,23 @@ export async function recordFirstConsent(tx: Db | Tx, orgId: string, customerId:
     .where(and(eq(consentRecords.orgId, orgId), eq(consentRecords.customerId, customerId)));
   const open = Object.fromEntries(Object.entries(choices).filter(([purpose]) => !answered.some((a) => a.purpose === purpose)));
   await recordConsent(tx, orgId, customerId, open, channel, now);
+}
+
+/** Whether the person ever said yes or no to messages. Imported members have not been asked. */
+export async function hasAnsweredConsent(db: Db | Tx, orgId: string, customerId: string): Promise<boolean> {
+  const [any] = await db.select({ id: consentRecords.id }).from(consentRecords).where(and(eq(consentRecords.orgId, orgId), eq(consentRecords.customerId, customerId))).limit(1);
+  return any !== undefined;
+}
+
+/** The desk asked a member who had no answer on file. An answer the member already gave can only be changed on their own page. */
+export async function askConsentAtDesk(db: Db, orgId: string, customerId: string, choices: Record<ConsentPurpose, boolean>, now = new Date()) {
+  return db.transaction(async (tx) => {
+    const [customer] = await tx.select().from(customers).where(and(eq(customers.orgId, orgId), eq(customers.id, customerId))).for("update");
+    if (!customer) throw notFound("Member");
+    if (await hasAnsweredConsent(tx, orgId, customer.id)) throw new StoreError(409, `${customer.name} has already answered. They can change it on their own page.`);
+    await recordConsent(tx, orgId, customer.id, choices, "desk", now);
+    return consentState(tx, orgId, customer.id);
+  });
 }
 
 export async function consentState(db: Db | Tx, orgId: string, customerId: string): Promise<Record<ConsentPurpose, boolean>> {

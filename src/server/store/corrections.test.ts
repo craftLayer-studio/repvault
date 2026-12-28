@@ -176,6 +176,20 @@ describe("closing the day", () => {
     expect(await daySheet(db, org.id, deskId, TODAY + DAY_MS, NOW + DAY_MS)).toMatchObject({ openingPaise: 210000, takenPaise: 0, close: null, forgottenDays: [] });
   });
 
+  it("asks for a reason when a day starts with other cash than the last count, and tells the owner both", async () => {
+    await close({ openingPaise: 500000, countedPaise: 500000, shownExpectedPaise: 500000 }, NOW);
+    const tomorrow = { day: TODAY + DAY_MS, openingPaise: 400000, countedPaise: 400000, shownExpectedPaise: 400000 };
+    expect((await daySheet(db, org.id, deskId, TODAY + DAY_MS, NOW + DAY_MS)).lastCountPaise).toBe(500000);
+    await expect(close(tomorrow, NOW + DAY_MS)).rejects.toMatchObject({ status: 400, message: expect.stringContaining("the last count was ₹5,000") });
+    expect((await close({ ...tomorrow, note: "Owner took it home" }, NOW + DAY_MS)).note).toBe("Started with ₹4,000, but the last count was ₹5,000. Owner took it home");
+  });
+
+  it("does not stop a sale on dues after the close: no cash moves", async () => {
+    await close({}, NOW);
+    expect((await sell([], {}, NOW + HOUR_MS)).membership.paidPaise).toBe(0);
+    await expect(sell([cash(100)], {}, NOW + HOUR_MS)).rejects.toMatchObject({ status: 409 });
+  });
+
   it("stops when an entry came in after the screen was loaded", async () => {
     await sell([cash(4000)]);
     await expect(close({ shownExpectedPaise: 300000, countedPaise: 300000 })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("₹4,000") });
@@ -317,5 +331,6 @@ describe("the member's history", () => {
     await eraseCustomer(db, org.id, customerId, NOW);
     expect((await allPayments()).map((p) => p.cancelReason)).toEqual([null, null]);
     expect(await db.select().from(refunds)).toMatchObject([{ reason: null, amountPaise: 100000 }]);
+    expect((await db.select().from(auditLog)).map((l) => l.reason)).toEqual([null, null]);
   });
 });

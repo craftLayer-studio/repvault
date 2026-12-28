@@ -164,7 +164,8 @@ export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now(
     const period = checked(() => salePeriod(plan, saleStartDay(prev?.endAt.getTime() ?? null, nowMs, input.startOn), bonus));
     const paidPaise = checkPayments(input.payments, bill.total);
     const dueOn = paidPaise < bill.total ? new Date(checked(() => saleDueDay(period.endAt, nowMs, input.dueOn))) : null;
-    await holdOpenDay(tx, org.id, input.staffId, nowMs);
+    // A sale without a payment changes nobody's cash count.
+    if (paidPaise > 0) await holdOpenDay(tx, org.id, input.staffId, nowMs);
     const isRenewal = prev !== null;
     const [m] = await tx
       .insert(memberships)
@@ -199,6 +200,11 @@ export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now(
       .where(eq(customers.id, customer.id));
     if (isOverLimit) {
       await logAudit(tx, org.id, { staffId: input.staffId, action: "discount_over_limit", entity: "membership", entityId: m.id, before: { planPaise: bill.plan }, after: { discountPaise, totalPaise: bill.total }, reason: input.discountReason! }, now);
+    }
+
+    const waivedPaise = input.waiveAdmission ? admissionFor(plan, prev) : 0;
+    if (waivedPaise > 0) {
+      await logAudit(tx, org.id, { staffId: input.staffId, action: "joining_fee_waived", entity: "membership", entityId: m.id, after: { waivedPaise }, reason: "Joining fee not charged" }, now);
     }
 
     const papers: PaperLink[] = bill.gstBp > 0 ? [await issueInvoice(tx, org, m, bill, now)] : [];

@@ -105,6 +105,26 @@ describe("checking rows", () => {
     expect(istDateKey(r.member!.startAt)).toBe("2026-12-06");
     expect(istDateKey(r.member!.memberSince!)).toBe("2022-06-01");
   });
+  it("lets a member who paid further ahead than one plan train now", () => {
+    const start = (cells: Partial<ImportCells>) => istDateKey(one(cells).member!.startAt);
+    // 1 month and 2 free ones, from the day in the list.
+    expect(start({ startDate: "15/12/2026", endDate: "14/03/2027" })).toBe("2026-12-15");
+    expect(start({ startDate: "", endDate: "14/03/2027" })).toBe("2026-12-29");
+    expect(start({ startDate: "01/06/2022", endDate: "14/03/2027" })).toBe("2026-12-29");
+    expect(start({ startDate: "10/01/2027", endDate: "14/03/2027" })).toBe("2027-01-10");
+  });
+  it("works nothing out from an old plan of an earlier import", () => {
+    const old = { plans: [{ id: "pln_g", name: "Gold", durationDays: 30, durationMonths: null, active: false, isOld: true }] };
+    expect(one({ plan: "gold", startDate: "01/06/2026", endDate: "" }, old)).toMatchObject({ status: "fix", problem: expect.stringMatching(/end date/i) });
+    const r = one({ plan: "gold", startDate: "01/07/2026", endDate: "30/06/2027" }, old);
+    expect(r.member).toMatchObject({ planId: null, oldPlanName: "Gold" });
+    expect(istDateKey(r.member!.startAt)).toBe("2026-07-01");
+    expect(check([row({ plan: "gold" })], old).unknownPlans).toEqual([]);
+  });
+  it("names three people on a shared number, not hundreds", () => {
+    const c = check(Array.from({ length: 6 }, (_, i) => row({ name: `Member ${"ABCDEF"[i]}` })));
+    expect(c.rows[0].note).toBe("Shares this number with Member B, Member C, Member D and 2 more. All are kept.");
+  });
   it("works out the third amount, and stops when the three disagree", () => {
     const money = (cells: Partial<ImportCells>) => {
       const r = one(cells);

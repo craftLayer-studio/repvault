@@ -10,8 +10,9 @@ import { listPlans } from "./plans";
 /** How long an import can be undone, and how long the text of rows that failed is kept (both estimates). */
 export const UNDO_WINDOW_MS = 24 * HOUR_MS;
 export const IMPORT_TEXT_DAYS = 30;
-/** Length stored for an old plan. It cannot be sold, so nothing is ever worked out from it. */
+/** Length stored for an old plan. It cannot be sold, and `isOldPlan` keeps later imports from working anything out from it. */
 const OLD_PLAN_DAYS = 30;
+const isOldPlan = (p: Pick<typeof plans.$inferSelect, "active" | "pricePaise" | "durationDays">) => !p.active && p.pricePaise === 0 && p.durationDays === OLD_PLAN_DAYS;
 const INSERT_CHUNK = 250;
 
 export interface ImportInput {
@@ -32,15 +33,17 @@ export async function previewImport(db: Db | Tx, input: ImportInput, nowMs = Dat
     listPlans(db, input.orgId, true),
     db.select({ phone: customers.phone, name: customers.name, kind: customers.kind }).from(customers).where(eq(customers.orgId, input.orgId)),
   ]);
-  return checkImport(input.rows, { plans: allPlans, planChoices: input.planChoices, existing, now: nowMs });
+  return checkImport(input.rows, { plans: allPlans.map((p) => ({ ...p, isOld: isOldPlan(p) })), planChoices: input.planChoices, existing, now: nowMs });
 }
 
-/** One hidden plan per old plan name, so its members keep the name they know. */
+/** One hidden plan per old plan name, so its members keep the name they know. A second import uses the same one. */
 async function addOldPlans(tx: Tx, org: Org, members: readonly ImportMember[]): Promise<Map<string, string>> {
   const names = new Map(members.flatMap((m) => (m.oldPlanName ? [[nameKey(m.oldPlanName), m.oldPlanName] as const] : [])));
-  const rows = [...names].map(([key, name]) => ({ key, id: newId("pln"), name }));
+  if (names.size === 0) return new Map();
+  const have = new Map((await listPlans(tx, org.id, true)).filter(isOldPlan).map((p) => [nameKey(p.name), p.id]));
+  const rows = [...names].filter(([key]) => !have.has(key)).map(([key, name]) => ({ key, id: newId("pln"), name }));
   if (rows.length) await tx.insert(plans).values(rows.map(({ id, name }) => ({ id, orgId: org.id, name, durationDays: OLD_PLAN_DAYS, pricePaise: 0, gstBp: 0, active: false })));
-  return new Map(rows.map((r) => [r.key, r.id]));
+  return new Map([...have, ...rows.map((r) => [r.key, r.id] as const)]);
 }
 
 async function addMembers(tx: Tx, org: Org, members: readonly ImportMember[], now: Date): Promise<string[]> {

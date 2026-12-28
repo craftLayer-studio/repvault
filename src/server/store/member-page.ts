@@ -2,6 +2,7 @@ import { and, asc, eq, gte, inArray, isNotNull } from "drizzle-orm";
 import { attendanceDays, daysToExpiry, membershipStatus, oldestDueDay, OUTBOX_STATUS_TEXT, planLengthText, readImportPhone, startOfDayIST, type ConsentPurpose } from "@/domain";
 import type { Db } from "../db/client";
 import { checkIns, customers, memberships, ptSessions, staff } from "../db/schema";
+import { clearReasons } from "./audit";
 import { consentState, customerByAccessToken, recordConsent } from "./customers";
 import { listPapers } from "./documents";
 import { currentMembership, duesOf, latestMembership, summarize, toBill, toPeriod, upiLink } from "./memberships";
@@ -105,9 +106,10 @@ export async function eraseCustomer(db: Db, orgId: string, customerId: string, n
       .set({ name: "Erased member", phone: `erased:${c.id}`, goal: null, memberCode: null, batchLabel: null, notes: null, accessToken: newToken() })
       .where(eq(customers.id, c.id));
     // Staff type these reasons freely, so they can name someone.
-    await tx.update(memberships).set({ discountReason: null }).where(and(eq(memberships.orgId, orgId), eq(memberships.customerId, c.id)));
+    const plans = await tx.update(memberships).set({ discountReason: null }).where(and(eq(memberships.orgId, orgId), eq(memberships.customerId, c.id))).returning({ id: memberships.id });
     const paid = await tx.update(payments).set({ cancelReason: null }).where(and(eq(payments.orgId, orgId), eq(payments.customerId, c.id))).returning({ id: payments.id });
     if (paid.length) await tx.update(refunds).set({ reason: null }).where(and(eq(refunds.orgId, orgId), inArray(refunds.paymentId, paid.map((p) => p.id))));
+    await clearReasons(tx, orgId, [...plans, ...paid].map((r) => r.id));
     await tx.update(outbox).set({ toAddress: "erased", body: "[erased on request]" }).where(and(eq(outbox.orgId, orgId), eq(outbox.customerId, c.id)));
     // Rows of an import that failed are kept to be fixed; the ones with this number are about this person.
     const leftover = await tx.select({ id: importRows.id, raw: importRows.raw }).from(importRows).where(and(eq(importRows.orgId, orgId), isNotNull(importRows.raw)));

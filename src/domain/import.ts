@@ -158,6 +158,8 @@ export interface ImportPlan extends PlanLength {
   id: string;
   name: string;
   active: boolean;
+  /** Made by an earlier import for a plan the gym no longer sells. Its length and price mean nothing. */
+  isOld?: boolean;
 }
 
 export interface ImportContext {
@@ -237,7 +239,7 @@ function resolvePlan(cell: string | undefined, ctx: ImportContext): { plan: Impo
   const name = cell?.trim().replace(/\s+/g, " ") ?? "";
   if (!name) throw new RowProblem("No plan name.");
   const plan = findPlan(name, ctx);
-  if (plan) return { plan, oldPlanName: null };
+  if (plan) return plan.isOld ? { plan: null, oldPlanName: plan.name } : { plan, oldPlanName: null };
   const choice = ctx.planChoices[nameKey(name)];
   if (choice === "old") return { plan: null, oldPlanName: name };
   const chosen = ctx.plans.find((p) => p.id === choice);
@@ -247,7 +249,7 @@ function resolvePlan(cell: string | undefined, ctx: ImportContext): { plan: Impo
 
 const findPlan = (name: string, ctx: ImportContext) => {
   const same = ctx.plans.filter((p) => nameKey(p.name) === nameKey(name));
-  return same.find((p) => p.active) ?? same[0];
+  return same.find((p) => p.active) ?? same.find((p) => !p.isOld) ?? same[0];
 };
 
 /** First day of the plan that ends on `endAt`, found by walking back from it. */
@@ -265,9 +267,18 @@ function readDates(cells: ImportCells, plan: ImportPlan | null, now: number): Pi
     return { ...planPeriod(plan, start), memberSince: start };
   }
   if (start !== null && start > end) throw new RowProblem("The start date is after the end date.");
-  // A joining date from years ago is not the start of this plan, so the plan's own length decides.
-  const planStart = plan ? firstDayFor(plan, end) : Math.min(startOfDayIST(now), end);
-  return { startAt: plan ? Math.max(start ?? planStart, planStart) : (start ?? planStart), endAt: end, memberSince: start };
+  const today = startOfDayIST(now);
+  return { startAt: plan ? planStart(plan, { start, end, today }) : (start ?? Math.min(today, end)), endAt: end, memberSince: start };
+}
+
+/** First day of the running plan. A joining date from years ago is not that day, so the plan's own length decides. */
+function planStart(plan: ImportPlan, d: { start: number | null; end: number; today: number }): number {
+  const byLength = firstDayFor(plan, d.end);
+  const day = Math.max(d.start ?? byLength, byLength);
+  if (day <= d.today) return day;
+  // Paid further ahead than one plan, for example with free months. The member trains now, unless the list says later.
+  if (d.start === null) return d.today;
+  return d.start >= d.today - plan.durationDays * DAY_MS ? d.start : d.today;
 }
 
 const tidy = (cell: string | undefined) => cell?.trim().replace(/\s+/g, " ") || null;
@@ -303,6 +314,10 @@ function index<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, 
   return out;
 }
 
+const MAX_NAMES = 3;
+/** A list can hold one made-up number for everybody, so not every name is written out. */
+const shortList = (names: readonly string[]) => (names.length > MAX_NAMES ? `${names.slice(0, MAX_NAMES).join(", ")} and ${names.length - MAX_NAMES} more` : names.join(", "));
+
 /** Compare every readable row with the people already here and with the rest of the list. */
 function settleAll(ready: readonly ReadRow[], existing: ImportContext["existing"]): Map<ReadRow, CheckedRow> {
   const here = new Map(existing.map((p) => [personKey(p), p]));
@@ -325,7 +340,7 @@ function settleAll(ready: readonly ReadRow[], existing: ImportContext["existing"
       return { ...rest, status: "already", problem: `Same person as row ${kept.rowNo}, which ends later.` };
     }
     const others = [...(herePhones.get(m.phone) ?? []), ...phones.get(m.phone)!.map((r) => r.member)].filter((p) => personKey(p) !== key);
-    return others.length ? { ...row, note: `Shares this number with ${[...new Set(others.map((p) => p.name))].join(", ")}. Both are kept.` } : row;
+    return others.length ? { ...row, note: `Shares this number with ${shortList([...new Set(others.map((p) => p.name))])}. All are kept.` } : row;
   };
   return new Map(ready.map((r) => [r, settle(r)]));
 }
@@ -342,7 +357,7 @@ export function checkImport(rows: readonly ImportRowInput[], ctx: ImportContext)
     try {
       const member = readMember(r.cells, ctx);
       // One spelling per old plan, so "Gold" and "gold" do not become two plans.
-      const oldPlanName = member.oldPlanName && unknown.get(nameKey(member.oldPlanName))!.name;
+      const oldPlanName = member.oldPlanName && (unknown.get(nameKey(member.oldPlanName))?.name ?? member.oldPlanName);
       return { ...r, status: "ready", member: { ...member, oldPlanName } };
     } catch (err) {
       if (!(err instanceof RowProblem)) throw err;

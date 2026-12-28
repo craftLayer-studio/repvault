@@ -12,6 +12,7 @@ import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { formatDateIST, formatDateTimeIST, formatINR, formatPhone, PAYMENT_MODE_LABEL, type MembershipStatus, type PaymentMode } from "@/domain";
+import { AskConsent } from "./AskConsent";
 import { STATUS_BADGE } from "./MemberPage";
 import { MoneyPanel, PaperNotice, type FreshPapers, type MoneyTask } from "./MoneyPanel";
 import type { DueLineView } from "./PayPanel";
@@ -97,6 +98,7 @@ export function MemberProfile({
   cashHolders,
   person,
   duesPaise,
+  needsConsentAnswer,
   plans,
   payments,
   history,
@@ -108,6 +110,7 @@ export function MemberProfile({
   cashHolders: { id: string; name: string }[];
   person: ProfilePerson;
   duesPaise: number;
+  needsConsentAnswer: boolean;
   plans: ProfilePlan[];
   payments: ProfilePayment[];
   history: ProfileChange[];
@@ -153,6 +156,8 @@ export function MemberProfile({
           <Button label="Open their page" variant="ghost" href={person.memberUrl} target="_blank" rel="noopener noreferrer" />
         </HStack>
       )}
+
+      {needsConsentAnswer && !task && <AskConsent customerId={person.id} name={person.name} run={run} />}
 
       <MetadataList>
         {person.endAt !== null && <MetadataListItem label="Covered till">{formatDateIST(person.endAt)}</MetadataListItem>}
