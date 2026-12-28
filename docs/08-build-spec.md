@@ -3,6 +3,7 @@
 > **Status, 29 December 2026:** the safety fixes that need no database change are done. Where this file says what the code does "today", it means the code before those fixes; the [README](../README.md) says what is built now. Features that need new tables are built on branch `next` and are not live:
 >
 > - Slice 2, gym setup and member import: on branch `next`, needs migration 0001.
+> - Slice 3, sale, dues and receipts: on branch `next`, needs migration 0002. An accountant must approve the tax invoice layout before a GST-registered gym uses it.
 >
 > The other features are not built yet.
 

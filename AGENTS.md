@@ -28,7 +28,8 @@ Brief for AI agents working on RepVault docs, specs or code. Read this first.
 | Trial pass | Free 1–3 day pass issued to a lead after consent capture |
 | Check-in | A scan event at the entrance QR, linked to a member |
 | Plan | A membership product (monthly, quarterly, half-yearly, annual, class pack) |
-| Dues | Unpaid balance on a membership, including part-payments |
+| Dues | What a member still owes over all their memberships: total, less paid, less written off |
+| Paper | A numbered receipt, tax invoice or credit note (`documents`) |
 | At-risk member | Member flagged by churn rules (attendance drop or near expiry without renewal) |
 | PT | Personal training: paid 1:1 sessions with a trainer, often commission-based |
 | Freeze | Pause of a membership for travel or injury, extending the end date |
@@ -67,13 +68,13 @@ Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Po
 
 | Path | What lives there |
 |---|---|
-| `src/domain/` | Pure business rules: memberships and freeze, churn rules, reminder schedule, consent, trials, PT slots and commission, money (paise, GST), plan prices, dues, phone (E.164), IST time, UPI links, message templates. No React, Next or I/O. Unit tests next to each file. |
+| `src/domain/` | Pure business rules: memberships and freeze, churn rules, reminder schedule, consent, trials, PT slots and commission, money (paise, GST), plan prices, the deal of a sale, dues, paper numbers and tax split, phone (E.164), IST time, UPI links, message templates. No React, Next or I/O. Unit tests next to each file. |
 | `src/server/db/` | Drizzle schema, client (`getDb`: PGlite file DB or `DATABASE_URL`), demo seed. Migrations are in `drizzle/` (generated, committed). |
 | `src/server/store/` | Use cases and data access, each scoped by `org_id`. `store.test.ts` runs them against in-memory PGlite. |
 | `src/server/adapters/` | `messaging.ts` (simulated WhatsApp to the `outbox` table), `payments.ts` (UPI intent links). |
 | `src/server/` | `http.ts` (input parsing, JSON errors), `session.ts` (signed httpOnly staff cookie, `requireStaff`), `rate-limit.ts`, `pages.ts`, `qr.ts`. |
 | `src/app/api/` | Thin route handlers: `public/*` (QR pages, rate-limited, no login), `auth/*`, `staff/*`, `owner/*`, `demo/reset`, `demo/signin` (demo mode only: one tap into the demo gym by role). |
-| `src/app/` | Pages: `/` landing, `/demo`, `/c/[token]` check-in, `/t/[token]` trial, `/m/[token]` member page (opening it links the phone), `/login`, `/desk`, `/owner`, `/owner/messages`, `/owner/settings`, `/owner/import`, `/owner/qr`, `/pt`. |
+| `src/app/` | Pages: `/` landing, `/demo`, `/c/[token]` check-in, `/t/[token]` trial, `/m/[token]` member page (opening it links the phone), `/r/[token]` one receipt or invoice, `/login`, `/desk`, `/desk/members/[id]`, `/owner`, `/owner/messages`, `/owner/settings`, `/owner/import`, `/owner/qr`, `/pt`. |
 | `src/components/` | Client components built from Astryx templates (dashboard, login-card, centered-hero, contact-form, shell-top-nav). `PunchCard.tsx` draws attendance as a punch card (the visual signature). |
 
 ### Commands
@@ -84,11 +85,16 @@ Next.js 16 (App Router, webpack), React 19, TypeScript strict, Drizzle ORM on Po
 
 - Every business row has `org_id`; every query filters by it. Customers are unique per `(org_id, phone, family_no)` with phone in E.164: a family can share one number. Find a person by phone and name together (`findOrAddCustomer`); a new name on a known number is refused until staff say the family shares it.
 - Money is integer paise; GST in basis points. Prices and totals are computed on the server from the plan, never taken from the client.
-- `planPrice` (`src/domain/pricing.ts`) is the only place that decides GST: no valid GSTIN on the gym, or the owner said "not registered", means no GST. A plan's `final_price_paise` is what the member pays, with GST inside (`splitGst`). Plans saved before that column have only a price before GST, and GST goes on top. Never call `addGst` for a plan elsewhere.
+- `planPrice` and `saleBill` (`src/domain/pricing.ts`) are the only places that decide GST: no valid GSTIN on the gym, or the owner said "not registered", means no GST. A plan's `final_price_paise` is what the member pays, with GST inside (`splitGst`). Plans saved before that column have only a price before GST, and GST goes on top. Never call `addGst` for a plan elsewhere.
 - Plan length is in months or in days; `planPeriod` (`src/domain/membership.ts`) works out the last valid day. Never add days to a start date by hand.
 - Import (`src/domain/import.ts`, `src/server/store/imports.ts`): the browser reads the text and posts only the columns we use; the server checks every row again and saves all good rows or none. Imported money is an opening balance (`is_opening`): no payment, no receipt, no message. An import never writes a consent record; the owner's tick is stored on the batch as `consent_statement_at`.
 - "Reset demo data" and `db:seed --reset` call `resetDemo`, which touches only gyms with `is_demo`. `resetDb` empties the whole database and is for tests only. A new table with `org_id` must be added to `ORG_TABLES` in `seed.ts`; a test checks this.
-- Dues belong to the person: `duesOf` / `customerDues` (`src/server/store/memberships.ts`) sum every membership, current or expired. A payment clears the oldest due first, with one numbered payment row per membership (`recordPayment`).
+- A sale (`src/server/store/sales.ts`, rules in `src/domain/sale.ts`) stores the deal on the membership: discount, joining fee, free time apart from plan time, due date, and the GST rate it was made at. The browser shows the total with the same functions (`src/lib/sale-draft.ts`) and posts what it showed; the server works the total out again and refuses the sale if the two differ.
+- Dues belong to the person: `duesOf` / `customerDues` (`src/server/store/memberships.ts`) sum every membership, current or expired. `billDue` is the only formula. A membership without `due_on` (sold before that column) is due on its start date. A payment clears the oldest due first (`allocatePayment`).
+- One payment is one `payments` row and one receipt, made by `insertPayment` (`src/server/store/payments.ts`). `payment_allocations` says which memberships it paid. Older payments have no allocation rows: read `payments.membership_id` for them.
+- Papers are made by `issueDocument` (`src/server/store/documents.ts`) inside the transaction that saves the money, so a failed sale uses no number. Take the counter last: it is locked until the transaction ends. A paper keeps a snapshot of the gym, plan names and amounts; never build one from today's plan. "Tax invoice" and tax lines only when `chargesGst` says so.
+- Lock order for money: customer row (`lockCustomer`), then memberships, then the document counter. Check again after the lock.
+- `logAudit` (`src/server/store/audit.ts`) adds a line for a discount over the limit, a write-off and taking one back. Put ids, dates and amounts in it, never a name or phone. Nothing updates or deletes a line.
 - A phone number typed on a public page proves nothing. The reply is `SHOW_AT_DESK` for every number: no name, link, dues, cookie or check-in, and no hint whether it is known. Only opening `/m/<token>` links a phone (`src/server/member-cookie.ts`).
 - Check-in is refused for expired and frozen members (`checkInBlock`), at the QR and at the desk.
 - Times are `timestamptz` (UTC); membership days are IST calendar days (`endAt` = IST midnight of the last valid day).
