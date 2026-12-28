@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daysToExpiry, dues, freeze, isCurrent, membershipStatus, periodFor, renewalFirstDay } from "./membership";
+import { checkInBlock, daysToExpiry, dues, freeze, isCurrent, membershipStatus, periodFor, renewalFirstDay } from "./membership";
 import { DAY_MS, istDateKey } from "./time";
 
 const now = Date.UTC(2026, 10, 25, 6, 0); // 25 Nov 2026, 11:30 IST
@@ -39,6 +39,14 @@ describe("membership period", () => {
     expect(() => freeze(f, 5, now + 2 * DAY_MS)).toThrow(/already frozen/);
     expect(() => freeze(p, 0, now)).toThrow();
     expect(() => freeze(p, 5, now + 60 * DAY_MS)).toThrow(/expired/);
+  });
+
+  it("lets active and expiring members train, and nobody else", () => {
+    expect(checkInBlock("active")).toBeNull();
+    expect(checkInBlock("expiring")).toBeNull();
+    expect(checkInBlock("frozen")).toBe("frozen");
+    expect(checkInBlock("expired")).toBe("expired");
+    expect(checkInBlock("upcoming")).toBe("expired");
   });
 
   it("computes dues and never goes negative", () => {

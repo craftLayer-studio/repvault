@@ -41,10 +41,19 @@ export function membershipStatus(m: MembershipPeriod, now: number): MembershipSt
   return left <= EXPIRING_WINDOW_DAYS ? "expiring" : "active";
 }
 
-/** True while the member may train (active, expiring or frozen). */
+/** True while the membership is running (active, expiring or frozen). Whether the member may train today: `checkInBlock`. */
 export function isCurrent(m: MembershipPeriod, now: number): boolean {
   const s = membershipStatus(m, now);
   return s === "active" || s === "expiring" || s === "frozen";
+}
+
+/**
+ * Why a member may not check in today, or null when they may. Frozen days are given back at the end
+ * of the membership, so they are not training days.
+ */
+export function checkInBlock(status: MembershipStatus): "expired" | "frozen" | null {
+  if (status === "frozen") return "frozen";
+  return status === "expired" || status === "upcoming" ? "expired" : null;
 }
 
 /**
