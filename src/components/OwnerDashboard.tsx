@@ -83,12 +83,12 @@ export function OwnerDashboard({ d }: { d: DashboardData }) {
           <Text color="secondary">Who to renew, who to rescue, which walk-ins to call.</Text>
         </VStack>
         <Button
-          label="Send today's reminders"
+          label="Prepare today's reminders"
           variant="primary"
           clickAction={async () => {
             await run(
               () => post<{ sent: number; skippedNoConsent: number; alreadySent: number }>("/api/owner/automations"),
-              (r) => `${r.sent} WhatsApp reminders sent, ${r.skippedNoConsent} skipped (no consent), ${r.alreadySent} already sent earlier.`,
+              (r) => `${r.sent} WhatsApp reminders prepared (demo, not sent), ${r.skippedNoConsent} skipped (no consent), ${r.alreadySent} prepared earlier.`,
             );
           }}
         />
@@ -100,7 +100,7 @@ export function OwnerDashboard({ d }: { d: DashboardData }) {
           <Stat label="Active members" value={String(d.activeMembers)} note={`${d.recentlyExpired} expired in 30 days`} />
           <Stat label="Revenue this month" value={formatINR(d.revenue.month)} change={d.revenue.change} note={`${formatINR(d.revenue.today)} today`} />
           <Stat label="Check-ins today" value={String(d.attendance.today)} change={d.attendance.change} note={`${d.attendance.thisWeek} this week, ${d.attendance.lastWeek} last`} />
-          <Stat label="Dues outstanding" value={formatINR(d.duesTotal)} note="Part-paid memberships" />
+          <Stat label="Dues outstanding" value={formatINR(d.duesTotal)} note="Current and expired members" />
         </Grid>
       </Card>
 
@@ -111,7 +111,7 @@ export function OwnerDashboard({ d }: { d: DashboardData }) {
               <Heading level={2}>Rescue: {d.atRiskCount} going quiet</Heading>
               <Text type="supporting" color="secondary">Last two weeks of check-ins per member; orange is a visit.</Text>
             </VStack>
-            <Text type="supporting" color="secondary">WhatsApp in 7 days: {d.messages.sent} sent, {d.messages.skipped} held for no consent</Text>
+            <Text type="supporting" color="secondary">WhatsApp in 7 days: {d.messages.sent} prepared (demo, not sent), {d.messages.skipped} held for no consent</Text>
           </HStack>
           {d.atRisk.length === 0 ? (
             <EmptyState title="No one at risk right now" description="Members land here after 7 days away, a 50% drop in visits, or a slow first month." isCompact />
@@ -126,14 +126,14 @@ export function OwnerDashboard({ d }: { d: DashboardData }) {
                       <VStack gap={0}>
                         <Text type="supporting" color="secondary">{r.planName} · {r.daysToExpiry}d left</Text>
                         {r.rules.map((x) => <Text key={x} type="supporting">{CHURN_RULE_LABELS[x]}</Text>)}
-                        {r.lastAction && <Text type="supporting" color="secondary">{r.lastAction === "whatsapp" ? "Nudged" : r.lastAction === "call" ? "Called" : r.lastAction} {formatDateIST(r.lastActionAt!)}</Text>}
+                        {r.lastAction && <Text type="supporting" color="secondary">{r.lastAction === "whatsapp" ? "Nudge logged" : r.lastAction === "call" ? "Called" : r.lastAction} {formatDateIST(r.lastActionAt!)}</Text>}
                       </VStack>
                       <VStack gap={1}>
                         <PunchCard days={r.card} columns={14} hasCaption={false} maxWidth={200} />
                         <Text type="supporting" color="secondary">{r.daysSinceLastVisit == null ? "Never visited" : `Last visit ${r.daysSinceLastVisit} days ago`}</Text>
                       </VStack>
                       <HStack gap={1} wrap="wrap">
-                        <Button label="Nudge" size="sm" variant="primary" tooltip="Send the 'missed you' WhatsApp (needs offers opt-in)" clickAction={async () => void (await run(() => post<{ result: string }>(`/api/owner/at-risk/${r.id}`, { action: "nudge" }), (x) => (x.result === "sent" ? `Nudge sent to ${r.name}` : x.result === "skipped" ? `${r.name} has not opted in to offers; logged, not sent. Try a call.` : `Already nudged ${r.name} today`)))} />
+                        <Button label="Nudge" size="sm" variant="primary" tooltip="Prepare the 'missed you' WhatsApp (needs offers opt-in)" clickAction={async () => void (await run(() => post<{ result: string }>(`/api/owner/at-risk/${r.id}`, { action: "nudge" }), (x) => (x.result === "sent" ? `Nudge for ${r.name} prepared (demo, not sent)` : x.result === "skipped" ? `${r.name} has not opted in to offers, so no nudge was prepared. Try a call.` : `A nudge for ${r.name} was already prepared today`)))} />
                         <Button label="Call" size="sm" href={`tel:${r.phone}`} onClick={() => void post(`/api/owner/at-risk/${r.id}`, { action: "call" })} />
                         <Button label="Dismiss" size="sm" variant="ghost" clickAction={async () => void (await run(() => post(`/api/owner/at-risk/${r.id}`, { action: "dismissed" }), `${r.name} hidden for 7 days`))} />
                       </HStack>
