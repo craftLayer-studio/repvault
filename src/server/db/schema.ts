@@ -167,6 +167,13 @@ export const payments = pgTable(
     invoiceNo: text("invoice_no").notNull(),
     paidAt: ts("paid_at").notNull(),
     recordedBy: text("recorded_by"),
+    /** A wrong payment is cancelled, never deleted: its number stays and the money is due again. */
+    status: text("status", { enum: ["ok", "cancelled"] }).notNull().default("ok"),
+    cancelledBy: text("cancelled_by"),
+    cancelledAt: ts("cancelled_at"),
+    cancelReason: text("cancel_reason"),
+    /** When staff found this UPI, card or bank payment in the bank app. Always null for cash. */
+    matchedAt: ts("matched_at"),
   },
   (t) => [index("payments_org_paid").on(t.orgId, t.paidAt), uniqueIndex("payments_org_invoice").on(t.orgId, t.invoiceNo)],
 );
@@ -184,7 +191,48 @@ export const paymentAllocations = pgTable(
   (t) => [index("allocations_payment").on(t.orgId, t.paymentId), index("allocations_membership").on(t.orgId, t.membershipId)],
 );
 
-/** Receipts, tax invoices and credit notes. A paper is never changed or deleted; `snapshot` holds what it said when it was made. */
+/** Money given back. The payment stays as it was, and so do the dues. */
+export const refunds = pgTable(
+  "refunds",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull().references(() => orgs.id),
+    paymentId: text("payment_id").notNull().references(() => payments.id),
+    amountPaise: integer("amount_paise").notNull(),
+    mode: text("mode", { enum: ["upi", "cash", "card", "bank"] }).notNull(),
+    /** Null once the person is erased. */
+    reason: text("reason"),
+    /** The owner who allowed it. */
+    staffId: text("staff_id").notNull(),
+    /** Whose cash drawer the money came from; the owner's own for other ways of paying. */
+    paidBy: text("paid_by").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("refunds_org_created").on(t.orgId, t.createdAt), index("refunds_payment").on(t.orgId, t.paymentId)],
+);
+
+/** One person's cash count for one day. A reopened close stays as it was; closing again adds a new row. */
+export const dayCloses = pgTable(
+  "day_closes",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull().references(() => orgs.id),
+    staffId: text("staff_id").notNull().references(() => staff.id),
+    /** IST midnight of the day. */
+    day: ts("day").notNull(),
+    openingPaise: integer("opening_paise").notNull(),
+    /** What should be in the drawer, worked out when the day was closed. */
+    expectedPaise: integer("expected_paise").notNull(),
+    countedPaise: integer("counted_paise").notNull(),
+    handedOverPaise: integer("handed_over_paise").notNull(),
+    note: text("note"),
+    closedAt: ts("closed_at").notNull(),
+    reopenedAt: ts("reopened_at"),
+  },
+  (t) => [uniqueIndex("day_closes_one_standing").on(t.orgId, t.staffId, t.day).where(sql`${t.reopenedAt} is null`), index("day_closes_org_day").on(t.orgId, t.day)],
+);
+
+/** Receipts, tax invoices and credit notes. A paper is never deleted, and only `cancelled_at` changes; `snapshot` holds what it said when it was made. */
 export const documents = pgTable(
   "documents",
   {
@@ -197,6 +245,8 @@ export const documents = pgTable(
     customerId: text("customer_id").notNull().references(() => customers.id),
     membershipId: text("membership_id").references(() => memberships.id),
     paymentId: text("payment_id").references(() => payments.id),
+    /** Set on a credit note: the refund it was made for. */
+    refundId: text("refund_id").references(() => refunds.id),
     /** The tax figures are filled on tax invoices and credit notes only. */
     taxablePaise: integer("taxable_paise"),
     cgstPaise: integer("cgst_paise"),

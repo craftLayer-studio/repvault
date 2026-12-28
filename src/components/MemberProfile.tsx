@@ -11,7 +11,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { formatDateIST, formatINR, formatPhone, PAYMENT_MODE_LABEL, type MembershipStatus, type PaymentMode } from "@/domain";
+import { formatDateIST, formatDateTimeIST, formatINR, formatPhone, PAYMENT_MODE_LABEL, type MembershipStatus, type PaymentMode } from "@/domain";
 import { STATUS_BADGE } from "./MemberPage";
 import { MoneyPanel, PaperNotice, type FreshPapers, type MoneyTask } from "./MoneyPanel";
 import type { DueLineView } from "./PayPanel";
@@ -53,7 +53,23 @@ export type ProfilePlan = {
   soldBy: string | null;
   invoice: { number: string; link: string } | null;
 };
-export type ProfilePayment = { id: string; number: string; amountPaise: number; mode: PaymentMode; paidAt: number; takenBy: string | null; link: string | null };
+export type ProfilePayment = {
+  id: string;
+  number: string;
+  amountPaise: number;
+  mode: PaymentMode;
+  paidAt: number;
+  takenBy: string | null;
+  link: string | null;
+  isCancelled: boolean;
+  cancelReason: string | null;
+  refunds: { id: string; amountPaise: number; mode: PaymentMode; reason: string | null; at: number; link: string | null }[];
+  /** Whether the person looking may cancel it now. */
+  canCancel: boolean;
+  /** What the person looking can still give back; 0 for desk staff. */
+  refundablePaise: number;
+};
+export type ProfileChange = { id: string; at: number; label: string; amountPaise: number | null; reason: string | null; staffName: string | null };
 
 /** How the price came about, in one line. */
 function dealText(p: ProfilePlan): string {
@@ -75,7 +91,27 @@ function moneyText(p: ProfilePlan): string {
   ].filter(Boolean).join(" · ");
 }
 
-export function MemberProfile({ desk, person, duesPaise, plans, payments }: { desk: Desk; person: ProfilePerson; duesPaise: number; plans: ProfilePlan[]; payments: ProfilePayment[] }) {
+export function MemberProfile({
+  desk,
+  me,
+  cashHolders,
+  person,
+  duesPaise,
+  plans,
+  payments,
+  history,
+}: {
+  desk: Desk;
+  /** Staff id of the person looking. */
+  me: string;
+  /** People whose drawer a cash refund can come from. */
+  cashHolders: { id: string; name: string }[];
+  person: ProfilePerson;
+  duesPaise: number;
+  plans: ProfilePlan[];
+  payments: ProfilePayment[];
+  history: ProfileChange[];
+}) {
   const { notice, run } = useAction();
   const [task, setTaskState] = useState<MoneyTask | null>(null);
   const [fresh, setFresh] = useState<FreshPapers | null>(null);
@@ -167,13 +203,39 @@ export function MemberProfile({ desk, person, duesPaise, plans, payments }: { de
               <ListItem
                 key={p.id}
                 label={`${formatINR(p.amountPaise)} by ${PAYMENT_MODE_LABEL[p.mode]}`}
-                description={`${formatDateIST(p.paidAt)} · ${p.number}${p.takenBy ? ` · taken by ${p.takenBy}` : ""}`}
-                endContent={p.link ? <Button label="Receipt" size="sm" href={p.link} target="_blank" rel="noopener noreferrer" /> : undefined}
+                description={
+                  <Grid columns={{ minWidth: 220, max: 2, repeat: "fit" }} gap={2} align="center">
+                    <VStack gap={1}>
+                      <Text type="supporting" color="secondary">{`${formatDateIST(p.paidAt)} · ${p.number}${p.takenBy ? ` · taken by ${p.takenBy}` : ""}`}</Text>
+                      {p.isCancelled && <Text type="supporting" color="accent" weight="semibold">{`Cancelled${p.cancelReason ? `: ${p.cancelReason}` : ""}`}</Text>}
+                      {p.refunds.map((r) => (
+                        <Text key={r.id} type="supporting" color="accent">{`${formatINR(r.amountPaise)} given back by ${PAYMENT_MODE_LABEL[r.mode]} on ${formatDateIST(r.at)}${r.reason ? `: ${r.reason}` : ""}`}</Text>
+                      ))}
+                    </VStack>
+                    <HStack gap={1} wrap="wrap">
+                      {p.link && <Button label="Receipt" size="sm" href={p.link} target="_blank" rel="noopener noreferrer" />}
+                      {p.refunds.map((r) => r.link && <Button key={r.id} label="Credit note" size="sm" href={r.link} target="_blank" rel="noopener noreferrer" />)}
+                      {p.canCancel && <Button label="Cancel" size="sm" variant="ghost" onClick={() => setTask({ kind: "cancel", name: person.name, paymentId: p.id, number: p.number, amountPaise: p.amountPaise, mode: p.mode })} />}
+                      {p.refundablePaise > 0 && <Button label="Give back" size="sm" variant="ghost" onClick={() => setTask({ kind: "refund", name: person.name, phone: person.phone, paymentId: p.id, number: p.number, maxPaise: p.refundablePaise, holders: cashHolders, me })} />}
+                    </HStack>
+                  </Grid>
+                }
               />
             ))}
           </List>
         )}
       </VStack>
+
+      {history.length > 0 && (
+        <VStack gap={2}>
+          <Heading level={2}>What was changed</Heading>
+          <List hasDividers density="compact" edge="flush">
+            {history.map((h) => (
+              <ListItem key={h.id} label={`${h.label}${h.amountPaise === null ? "" : `: ${formatINR(h.amountPaise)}`}`} description={`${formatDateTimeIST(h.at)}${h.staffName ? ` · ${h.staffName}` : ""}${h.reason ? ` · ${h.reason}` : ""}`} />
+            ))}
+          </List>
+        </VStack>
+      )}
     </VStack>
   );
 }

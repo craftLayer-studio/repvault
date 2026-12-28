@@ -1,15 +1,20 @@
 import { and, eq, gte, lt, sum } from "drizzle-orm";
 import { attendanceTrend, DAY_MS, hourlyHistogram, percentChange, startOfDayIST, startOfMonthIST } from "@/domain";
 import type { Db } from "../db/client";
-import { checkIns, customers, outbox, payments } from "../db/schema";
+import { checkIns, customers, outbox, payments, refunds } from "../db/schema";
 import { atRiskMembers, listMembers } from "./roster";
 
+/** Money kept: payments that were not cancelled, less what was given back in the same time. */
 async function revenue(db: Db, orgId: string, from: number, to: number): Promise<number> {
   const [r] = await db
     .select({ total: sum(payments.amountPaise) })
     .from(payments)
-    .where(and(eq(payments.orgId, orgId), gte(payments.paidAt, new Date(from)), lt(payments.paidAt, new Date(to))));
-  return Number(r?.total ?? 0);
+    .where(and(eq(payments.orgId, orgId), eq(payments.status, "ok"), gte(payments.paidAt, new Date(from)), lt(payments.paidAt, new Date(to))));
+  const [back] = await db
+    .select({ total: sum(refunds.amountPaise) })
+    .from(refunds)
+    .where(and(eq(refunds.orgId, orgId), gte(refunds.createdAt, new Date(from)), lt(refunds.createdAt, new Date(to))));
+  return Number(r?.total ?? 0) - Number(back?.total ?? 0);
 }
 
 export async function ownerDashboard(db: Db, orgId: string, nowMs = Date.now()) {

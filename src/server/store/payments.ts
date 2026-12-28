@@ -20,6 +20,7 @@ import type { Db, Tx } from "../db/client";
 import { customers, memberships, paymentAllocations, payments } from "../db/schema";
 import { logAudit } from "./audit";
 import { customerById, messageCustomer } from "./customers";
+import { holdOpenDay } from "./day-close";
 import { invoiceNumbers, issueDocument } from "./documents";
 import { checked, notFound, StoreError } from "./errors";
 import { newId } from "./ids";
@@ -93,11 +94,12 @@ export async function recordPayment(
     const [repeat] = await tx
       .select({ id: payments.id })
       .from(payments)
-      .where(and(eq(payments.orgId, org.id), eq(payments.customerId, customer.id), eq(payments.amountPaise, input.amountPaise), eq(payments.mode, input.mode), gte(payments.paidAt, new Date(nowMs - REPEAT_MS))))
+      .where(and(eq(payments.orgId, org.id), eq(payments.customerId, customer.id), eq(payments.amountPaise, input.amountPaise), eq(payments.mode, input.mode), eq(payments.status, "ok"), gte(payments.paidAt, new Date(nowMs - REPEAT_MS))))
       .limit(1);
     if (repeat) throw new StoreError(409, `${formatINR(input.amountPaise)} by ${PAYMENT_MODE_LABEL[input.mode]} was recorded for ${customer.name} a moment ago. If this is a second payment, wait 30 seconds and save it again.`);
 
     const parts = checked(() => allocatePayment(ms.map(toBill), input.amountPaise, input.membershipId));
+    await holdOpenDay(tx, org.id, input.staffId, nowMs);
     for (const part of parts) {
       await tx
         .update(memberships)

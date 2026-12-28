@@ -80,6 +80,13 @@ export function optDay(body: Record<string, unknown>, key: string): number | und
   return day;
 }
 
+/** The reason staff write for a correction. Every correction needs one. */
+export function reason(body: Record<string, unknown>): string {
+  const v = optStr(body, "reason", 200)?.trim();
+  if (!v) throw new BadRequest("Write a reason");
+  return v;
+}
+
 export function phone(body: Record<string, unknown>, key = "phone"): string {
   const raw = str(body, key, 20);
   const p = normalizeIndianPhone(raw);

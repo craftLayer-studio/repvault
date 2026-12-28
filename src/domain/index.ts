@@ -2,6 +2,7 @@ export * from "./attendance";
 export * from "./churn";
 export * from "./consent";
 export * from "./documents";
+export * from "./day-close";
 export * from "./dues";
 export * from "./gym";
 export * from "./import";

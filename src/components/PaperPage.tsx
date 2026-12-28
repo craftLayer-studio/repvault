@@ -42,8 +42,8 @@ function Line({ label, detail, amount, isStrong }: { label: string; detail?: str
 /** One receipt, tax invoice or credit note. Anyone with the link can open and print it. */
 export function PaperPage({ paper }: { paper: Paper }) {
   const { gym, tax } = paper;
-  // Central and state tax are half the rate each.
-  const halfRate = `${paper.gstBp / 200}%`;
+  // Central and state tax are half the rate each. A paper over plans with different rates names none.
+  const halfRate = paper.gstBp > 0 ? ` ${paper.gstBp / 200}%` : "";
   return (
     <Center role="main" axis="horizontal">
       <Section width="100%" maxWidth={560} padding={4} variant="transparent">
@@ -75,8 +75,8 @@ export function PaperPage({ paper }: { paper: Paper }) {
               {tax && (
                 <VStack gap={2}>
                   <Line label="Taxable value" detail={tax.serviceCode ? `Service code (SAC) ${tax.serviceCode}` : undefined} amount={tax.taxablePaise} />
-                  <Line label={`Central tax (CGST) ${halfRate}`} amount={tax.cgstPaise} />
-                  <Line label={`State tax (SGST) ${halfRate}`} amount={tax.sgstPaise} />
+                  <Line label={`Central tax (CGST)${halfRate}`} amount={tax.cgstPaise} />
+                  <Line label={`State tax (SGST)${halfRate}`} amount={tax.sgstPaise} />
                 </VStack>
               )}
               <Line label={TOTAL_LABEL[paper.kind]} detail={paper.mode && `By ${PAYMENT_MODE_LABEL[paper.mode]}`} amount={paper.totalPaise} isStrong />

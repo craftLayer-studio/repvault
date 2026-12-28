@@ -70,16 +70,18 @@ export async function memberSetConsent(db: Db, accessToken: string, purpose: Con
 
 /** DPDP: export everything held about one customer. */
 export async function exportCustomer(db: Db, orgId: string, customerId: string) {
-  const { consentRecords, documents, payments, outbox, trialPasses } = await import("../db/schema");
+  const { consentRecords, documents, payments, outbox, refunds, trialPasses } = await import("../db/schema");
   const [c] = await db.select().from(customers).where(and(eq(customers.orgId, orgId), eq(customers.id, customerId)));
   if (!c) return null;
+  const paid = await db.select().from(payments).where(and(eq(payments.orgId, orgId), eq(payments.customerId, customerId)));
   const where = <T extends { orgId: unknown; customerId: unknown }>(t: T) => and(eq(t.orgId as never, orgId), eq(t.customerId as never, customerId));
   return {
     exportedAt: new Date().toISOString(),
     customer: { ...c, accessToken: undefined },
     consents: await db.select().from(consentRecords).where(where(consentRecords)),
     memberships: await db.select().from(memberships).where(where(memberships)),
-    payments: await db.select().from(payments).where(where(payments)),
+    payments: paid,
+    refunds: paid.length ? await db.select().from(refunds).where(and(eq(refunds.orgId, orgId), inArray(refunds.paymentId, paid.map((p) => p.id)))) : [],
     papers: (await db.select().from(documents).where(where(documents))).map((d) => ({ ...d, publicToken: undefined })),
     checkIns: await db.select().from(checkIns).where(where(checkIns)),
     trialPasses: await db.select().from(trialPasses).where(where(trialPasses)),
@@ -92,7 +94,7 @@ export async function exportCustomer(db: Db, orgId: string, customerId: string) 
  * no longer linked to a name or phone; consents are withdrawn; message bodies are blanked.
  */
 export async function eraseCustomer(db: Db, orgId: string, customerId: string, nowMs = Date.now()) {
-  const { importRows, outbox } = await import("../db/schema");
+  const { importRows, outbox, payments, refunds } = await import("../db/schema");
   const { newToken } = await import("./ids");
   return db.transaction(async (tx) => {
     const [c] = await tx.select().from(customers).where(and(eq(customers.orgId, orgId), eq(customers.id, customerId)));
@@ -102,8 +104,10 @@ export async function eraseCustomer(db: Db, orgId: string, customerId: string, n
       .update(customers)
       .set({ name: "Erased member", phone: `erased:${c.id}`, goal: null, memberCode: null, batchLabel: null, notes: null, accessToken: newToken() })
       .where(eq(customers.id, c.id));
-    // Staff type the reason freely, so it can name someone.
+    // Staff type these reasons freely, so they can name someone.
     await tx.update(memberships).set({ discountReason: null }).where(and(eq(memberships.orgId, orgId), eq(memberships.customerId, c.id)));
+    const paid = await tx.update(payments).set({ cancelReason: null }).where(and(eq(payments.orgId, orgId), eq(payments.customerId, c.id))).returning({ id: payments.id });
+    if (paid.length) await tx.update(refunds).set({ reason: null }).where(and(eq(refunds.orgId, orgId), inArray(refunds.paymentId, paid.map((p) => p.id))));
     await tx.update(outbox).set({ toAddress: "erased", body: "[erased on request]" }).where(and(eq(outbox.orgId, orgId), eq(outbox.customerId, c.id)));
     // Rows of an import that failed are kept to be fixed; the ones with this number are about this person.
     const leftover = await tx.select({ id: importRows.id, raw: importRows.raw }).from(importRows).where(and(eq(importRows.orgId, orgId), isNotNull(importRows.raw)));

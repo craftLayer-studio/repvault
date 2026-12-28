@@ -17,6 +17,8 @@ export type Role = "owner" | "desk" | "trainer";
 const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: "/owner", label: "Dashboard", roles: ["owner"] },
   { href: "/desk", label: "Front desk", roles: ["owner", "desk"] },
+  { href: "/desk/close", label: "Close day", roles: ["owner", "desk"] },
+  { href: "/owner/collections", label: "Collections", roles: ["owner"] },
   { href: "/pt", label: "PT sessions", roles: ["owner", "desk", "trainer"] },
   { href: "/owner/messages", label: "Messages", roles: ["owner"] },
   { href: "/owner/settings", label: "Settings", roles: ["owner"] },

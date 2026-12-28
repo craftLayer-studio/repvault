@@ -1,5 +1,5 @@
 import { eq, inArray, sql } from "drizzle-orm";
-import { DAY_MS, DEFAULT_DUE_DAYS, documentNumber, finYear, formatDateIST, HOUR_MS, MINUTE_MS, NOTICE_VERSION, periodFor, planPrice, startOfDayIST, type PaymentMode } from "@/domain";
+import { DAY_MS, DEFAULT_DUE_DAYS, documentNumber, expectedCash, finYear, formatDateIST, HOUR_MS, MINUTE_MS, NOTICE_VERSION, periodFor, planPrice, startOfDayIST, type PaymentMode } from "@/domain";
 import type { Db, Tx } from "./client";
 import * as t from "./schema";
 import { newId, newToken } from "../store/ids";
@@ -45,7 +45,7 @@ export async function seedIfEmpty(db: Db, nowMs = Date.now()): Promise<boolean> 
 }
 
 /** Every table with an `org_id`, children before the rows they point to. */
-export const ORG_TABLES = [t.auditLog, t.documents, t.documentCounters, t.paymentAllocations, t.importRows, t.importBatches, t.ptSessions, t.riskActions, t.outbox, t.trialPasses, t.checkIns, t.payments, t.memberships, t.plans, t.consentRecords, t.customers, t.staff] as const;
+export const ORG_TABLES = [t.auditLog, t.dayCloses, t.documents, t.documentCounters, t.refunds, t.paymentAllocations, t.importRows, t.importBatches, t.ptSessions, t.riskActions, t.outbox, t.trialPasses, t.checkIns, t.payments, t.memberships, t.plans, t.consentRecords, t.customers, t.staff] as const;
 
 /** Empty the whole database, every gym in it. For tests only. */
 export async function resetDb(db: Db): Promise<void> {
@@ -77,7 +77,19 @@ interface SeedPayment {
   staffId: string;
   line: { label: string; detail: string; amountPaise: number };
   balancePaise: number;
+  /** Found in the bank app. Left out for cash and for lines still to tick. */
+  matchedAt?: number;
+  /** Entered by mistake and cancelled by the same person. */
+  cancelled?: { at: number; reason: string };
 }
+
+/** What some members paid of their plan yesterday and today, so the day close and the owner's report have something to show. */
+const RECENT_PAYMENTS: { member: number; paise: number; mode: PaymentMode; daysAgo: 0 | 1; hour: number }[] = [
+  { member: 2, paise: 140000, mode: "cash", daysAgo: 1, hour: 18 },
+  { member: 4, paise: 300000, mode: "upi", daysAgo: 1, hour: 19 },
+  { member: 0, paise: 60000, mode: "upi", daysAgo: 0, hour: 10 },
+  { member: 12, paise: 200000, mode: "cash", daysAgo: 0, hour: 11 },
+];
 
 /** Payments with their receipts, numbered in the order they were taken, as the app does it. */
 async function insertPayments(db: Db | Tx, orgId: string, list: readonly SeedPayment[]): Promise<void> {
@@ -91,7 +103,7 @@ async function insertPayments(db: Db | Tx, orgId: string, list: readonly SeedPay
       last.set(year, (last.get(year) ?? 0) + 1);
       return { ...p, id: newId("pay"), year, number: documentNumber(org.receiptPrefix, "receipt", year, last.get(year)!), at: new Date(p.paidAt) };
     });
-  await db.insert(t.payments).values(rows.map((r) => ({ id: r.id, orgId, customerId: r.customerId, membershipId: r.membershipId, amountPaise: r.amountPaise, mode: r.mode, invoiceNo: r.number, paidAt: r.at, recordedBy: r.staffId })));
+  await db.insert(t.payments).values(rows.map((r) => ({ id: r.id, orgId, customerId: r.customerId, membershipId: r.membershipId, amountPaise: r.amountPaise, mode: r.mode, invoiceNo: r.number, paidAt: r.at, recordedBy: r.staffId, matchedAt: r.matchedAt ? new Date(r.matchedAt) : null, ...(r.cancelled && { status: "cancelled" as const, cancelledBy: r.staffId, cancelledAt: new Date(r.cancelled.at), cancelReason: r.cancelled.reason }) })));
   await db.insert(t.paymentAllocations).values(rows.map((r) => ({ id: newId("pal"), orgId, paymentId: r.id, membershipId: r.membershipId, amountPaise: r.amountPaise })));
   await db.insert(t.documents).values(
     rows.map((r) => ({
@@ -107,8 +119,26 @@ async function insertPayments(db: Db | Tx, orgId: string, list: readonly SeedPay
       snapshot: { gym, lines: [r.line], gstBp: 0, mode: r.mode, against: [], balancePaise: r.balancePaise },
       publicToken: newToken(),
       issuedAt: r.at,
+      cancelledAt: r.cancelled ? new Date(r.cancelled.at) : null,
     })),
   );
+  const wrong = rows.filter((r) => r.cancelled);
+  if (wrong.length) {
+    await db.insert(t.auditLog).values(
+      wrong.map((r) => ({
+        id: newId("aud"),
+        orgId,
+        staffId: r.staffId,
+        action: "payment_cancelled",
+        entity: "payment",
+        entityId: r.id,
+        before: { amountPaise: r.amountPaise, mode: r.mode, number: r.number },
+        after: { status: "cancelled" },
+        reason: r.cancelled!.reason,
+        createdAt: new Date(r.cancelled!.at),
+      })),
+    );
+  }
   await db.insert(t.documentCounters).values([...last].map(([year, lastNo]) => ({ orgId, kind: "receipt" as const, finYear: year, lastNo })));
 }
 
@@ -249,19 +279,46 @@ export async function seedDemo(db: Db | Tx, nowMs = Date.now()): Promise<{ orgId
       createdAt: new Date(Math.min(startAt, nowMs)),
     });
     const paidAt = Math.min(startAt + 10 * HOUR_MS + Math.floor(rand() * 8) * HOUR_MS, nowMs - HOUR_MS);
+    const mode = pick(["upi", "upi", "upi", "cash", "card"] as const);
+    const recent = RECENT_PAYMENTS.find((x) => x.member === i);
+    const firstPaise = paidPaise - (recent?.paise ?? 0);
+    const line = { label: plan.name, detail: `${formatDateIST(period.startAt)} to ${formatDateIST(period.endAt)}` };
+    const isTicked = mode !== "cash" && paidAt < today - DAY_MS;
     paid.push({
       customerId: id,
       membershipId: memId,
-      amountPaise: paidPaise,
-      mode: pick(["upi", "upi", "upi", "cash", "card"] as const),
+      amountPaise: firstPaise,
+      mode,
       paidAt,
       staffId: i % 4 === 0 ? ownerId : deskId,
-      line: { label: plan.name, detail: `${formatDateIST(period.startAt)} to ${formatDateIST(period.endAt)}`, amountPaise: paidPaise },
-      balancePaise: total - paidPaise,
+      line: { ...line, amountPaise: firstPaise },
+      balancePaise: total - firstPaise,
+      matchedAt: isTicked ? Math.min(paidAt + 12 * HOUR_MS, today) : undefined,
     });
+    if (recent) {
+      const day = today - recent.daysAgo * DAY_MS;
+      // Never later than now, whatever time of day the demo is made.
+      const at = (minutesBefore: number) => Math.max(day, Math.min(day + recent.hour * HOUR_MS, nowMs - MINUTE_MS) - minutesBefore * MINUTE_MS);
+      const rest = { customerId: id, membershipId: memId, amountPaise: recent.paise, staffId: deskId, line: { ...line, amountPaise: recent.paise }, balancePaise: total - paidPaise };
+      if (i === 0) paid.push({ ...rest, mode: "cash", paidAt: at(3), cancelled: { at: at(1), reason: "It was UPI, not cash" } });
+      paid.push({ ...rest, mode: recent.mode, paidAt: at(0) });
+    }
     members.push({ id, name, startAt: Math.max(startAt, memberSince), pattern: s.pattern });
   }
   await insertPayments(db, orgId, paid);
+
+  // The desk closed every day with an entry in the last week. Yesterday was ₹100 short, with a note.
+  const openingPaise = 50000;
+  const closes = [7, 6, 5, 4, 3, 2, 1].flatMap((daysAgo) => {
+    const day = today - daysAgo * DAY_MS;
+    const taken = paid.filter((p) => p.staffId === deskId && p.paidAt >= day && p.paidAt < day + DAY_MS);
+    if (taken.length === 0) return [];
+    const takenPaise = taken.filter((p) => p.mode === "cash" && !p.cancelled).reduce((sum, p) => sum + p.amountPaise, 0);
+    const expectedPaise = expectedCash({ openingPaise, takenPaise, refundedPaise: 0, handedOverPaise: takenPaise });
+    const isShort = daysAgo === 1;
+    return [{ id: newId("day"), orgId, staffId: deskId, day: new Date(day), openingPaise, expectedPaise, countedPaise: expectedPaise - (isShort ? 10000 : 0), handedOverPaise: takenPaise, note: isShort ? "Gave ₹100 change and forgot to write it down" : null, closedAt: new Date(day + 21.5 * HOUR_MS) }];
+  });
+  await db.insert(t.dayCloses).values(closes);
 
   // Check-ins over the last 35 days.
   const visits: (typeof t.checkIns.$inferInsert)[] = [];

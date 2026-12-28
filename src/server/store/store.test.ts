@@ -1,14 +1,16 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { desc, eq } from "drizzle-orm";
-import { DAY_MS, HOUR_MS, planPrice, reminderStage, startOfDayIST } from "@/domain";
+import { DAY_MS, expectedCash, HOUR_MS, planPrice, reminderStage, startOfDayIST } from "@/domain";
 import { createMemoryDb, type Db } from "../db/client";
 import { checkIns, customers, memberships, orgs, outbox, paymentAllocations, payments, plans, staff } from "../db/schema";
 import { resetDb, seedDemo, DEMO } from "../db/seed";
 import { demoStaffSession, requestOtp, verifyOtp } from "./auth";
 import { runDailyAutomations, nudgeAtRisk, listOutbox } from "./automations";
 import { deskCheckIn, punchCards, selfCheckIn, todayAttendance } from "./checkins";
+import { collections } from "./collections";
 import { consentState } from "./customers";
 import { ownerDashboard } from "./dashboard";
+import { daySheet } from "./day-close";
 import { eraseCustomer, exportCustomer, memberPage, memberSetConsent } from "./member-page";
 import { freezeMembership } from "./memberships";
 import { recordPayment } from "./payments";
@@ -43,6 +45,23 @@ describe("seed", () => {
     expect(d.atRiskCount).toBeGreaterThan(2);
     expect(d.attendance.trend).toHaveLength(14);
     expect(d.leads.open).toBeGreaterThan(0);
+  });
+
+  it("has a closed yesterday, money taken today and one cancelled payment", async () => {
+    const today = startOfDayIST(NOW);
+    const [desk] = await db.select().from(staff).where(eq(staff.phone, DEMO.desk.phone));
+    const report = await collections(db, orgId, today - DAY_MS, today);
+    expect(report.closes).toMatchObject([{ staffName: DEMO.desk.name, differencePaise: -10000 }]);
+    expect(report.changes.map((c) => c.label)).toEqual(["Payment cancelled"]);
+    const sheet = await daySheet(db, orgId, desk.id, today, NOW);
+    expect(sheet).toMatchObject({ close: null, takenPaise: 200000, forgottenDays: [] });
+    // Yesterday's UPI payment was not ticked, so it is on today's list too.
+    expect(sheet.toMatch.length).toBeGreaterThanOrEqual(2);
+    // The close shows the same cash as the payments it was made from, and paid amounts still add up.
+    const y = await daySheet(db, orgId, desk.id, today - DAY_MS, NOW);
+    expect(y.close!.expectedPaise).toBe(expectedCash({ openingPaise: y.close!.openingPaise, takenPaise: y.takenPaise, refundedPaise: y.refundedPaise, handedOverPaise: y.close!.handedOverPaise }));
+    const good = (await db.select().from(payments)).filter((p) => p.status === "ok").reduce((s, p) => s + p.amountPaise, 0);
+    expect(good).toBe((await db.select().from(memberships)).reduce((s, m) => s + m.paidPaise, 0));
   });
 });
 
@@ -285,7 +304,8 @@ describe("dues over every membership", () => {
   it("clears the oldest due first, with one payment, one receipt and the split kept", async () => {
     const m = await memberWithTwoDues();
     const before = (await db.select().from(payments).where(eq(payments.customerId, m.id))).length;
-    const r = await recordPayment(db, { orgId, customerId: m.id, amountPaise: 120000, mode: "upi", staffId: "stf_x" }, NOW + 1000);
+    const [desk] = await db.select().from(staff).where(eq(staff.phone, DEMO.desk.phone));
+    const r = await recordPayment(db, { orgId, customerId: m.id, amountPaise: 120000, mode: "upi", staffId: desk.id }, NOW + 1000);
     expect(r.duesPaise).toBe(30000);
     expect([await dueOn(m.old), await dueOn(m.current)]).toEqual([0, 30000]);
     const rows = (await db.select().from(payments).where(eq(payments.customerId, m.id)).orderBy(payments.invoiceNo)).slice(before);

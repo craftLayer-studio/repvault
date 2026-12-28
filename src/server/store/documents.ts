@@ -26,6 +26,7 @@ export interface NewDocument {
   customerId: string;
   membershipId?: string;
   paymentId?: string;
+  refundId?: string;
   totalPaise: number;
   /** GST inside the total. Only for tax invoices and credit notes. */
   tax?: { base: number; gst: number };
@@ -47,6 +48,7 @@ export async function issueDocument(tx: Tx, org: Org, d: NewDocument, now: Date)
       customerId: d.customerId,
       membershipId: d.membershipId ?? null,
       paymentId: d.paymentId ?? null,
+      refundId: d.refundId ?? null,
       taxablePaise: d.tax?.base ?? null,
       cgstPaise: tax?.cgst ?? null,
       sgstPaise: tax?.sgst ?? null,
@@ -98,5 +100,5 @@ export async function documentPage(db: Db, publicToken: string) {
 /** A person's papers, newest first. */
 export async function listPapers(db: Db, orgId: string, customerId: string) {
   const rows = await db.select().from(documents).where(and(eq(documents.orgId, orgId), eq(documents.customerId, customerId))).orderBy(desc(documents.issuedAt), desc(documents.number));
-  return rows.map((d) => ({ ...toPaper(d), id: d.id, kind: d.kind, paymentId: d.paymentId, membershipId: d.membershipId, totalPaise: d.totalPaise, issuedAt: d.issuedAt.getTime(), isCancelled: d.cancelledAt !== null }));
+  return rows.map((d) => ({ ...toPaper(d), id: d.id, kind: d.kind, paymentId: d.paymentId, refundId: d.refundId, membershipId: d.membershipId, totalPaise: d.totalPaise, issuedAt: d.issuedAt.getTime(), isCancelled: d.cancelledAt !== null }));
 }

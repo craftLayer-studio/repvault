@@ -30,12 +30,14 @@ const sell = () =>
     NOW,
   );
 
+const desk = () => ({ staffId: gym.deskId, isOwner: false });
+
 describe("the member profile", () => {
   it("shows the deal that was made, who made it, and each payment with its receipt", async () => {
     const { customerId } = await sell();
     const later = NOW + 3_600_000;
     await recordPayment(db, { orgId: gym.org.id, staffId: gym.ownerId, customerId, amountPaise: 50000, mode: "cash" }, later);
-    const p = await memberProfile(db, gym.org.id, customerId, later);
+    const p = await memberProfile(db, gym.org.id, customerId, desk(), later);
     expect(p.duesPaise).toBe(500000);
     expect(p.plans).toMatchObject([{ planName: "Yearly", planPaise: 1000000, discountPaise: 100000, discountReason: "Student", admissionPaise: 50000, totalPaise: 950000, free: "2 months free", soldBy: "Dina Desk", invoice: null }]);
     expect(p.payments.map((x) => [x.amountPaise, x.mode, x.takenBy])).toEqual([[50000, "cash", "Ravi Owner"], [400000, "upi", "Dina Desk"]]);
@@ -45,12 +47,12 @@ describe("the member profile", () => {
   it("shows a payment from before receipts existed, without a link", async () => {
     const { customerId } = await sell();
     await db.insert(payments).values({ id: "pay_old", orgId: gym.org.id, customerId, amountPaise: 100000, mode: "cash", invoiceNo: "IRO-26-0001", paidAt: new Date(NOW - 86_400_000) });
-    expect((await memberProfile(db, gym.org.id, customerId, NOW)).payments.at(-1)).toMatchObject({ number: "IRO-26-0001", link: null, takenBy: null });
+    expect((await memberProfile(db, gym.org.id, customerId, desk(), NOW)).payments.at(-1)).toMatchObject({ number: "IRO-26-0001", link: null, takenBy: null });
   });
 
   it("does not open for another gym", async () => {
     const { customerId } = await sell();
     const other = await realGym(db, "org_other");
-    await expect(memberProfile(db, other.org.id, customerId, NOW)).rejects.toMatchObject({ status: 404 });
+    await expect(memberProfile(db, other.org.id, customerId, { staffId: other.ownerId, isOwner: true }, NOW)).rejects.toMatchObject({ status: 404 });
   });
 });

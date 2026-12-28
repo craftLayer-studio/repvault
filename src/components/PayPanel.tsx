@@ -80,8 +80,50 @@ export function PayPanel({ name, lines, onSubmit, onCancel }: { name: string; li
   );
 }
 
+/** The owner gives money back: how much, how, from whose cash, and why. Asks once before saving. */
+export function RefundPanel({ name, number, maxPaise, holders, me, onSubmit, onCancel }: { name: string; number: string; maxPaise: number; holders: { id: string; name: string }[]; me: string; onSubmit: (r: { amountPaise: number; mode: PaymentMode; reason: string; paidBy?: string }) => Promise<unknown>; onCancel: () => void }) {
+  const alert = useImperativeAlertDialog();
+  const [amount, setAmount] = useState(maxPaise / 100);
+  const [mode, setMode] = useState<PaymentMode>("cash");
+  const [paidBy, setPaidBy] = useState(me);
+  const [reason, setReason] = useState("");
+  const amountPaise = Math.round((amount || 0) * 100);
+  const isAmountOk = amountPaise >= 1 && amountPaise <= maxPaise;
+  const holder = holders.find((h) => h.id === paidBy);
+
+  function ask() {
+    alert.show({
+      title: `Give ${formatINR(amountPaise)} back to ${name}?`,
+      description: `${mode === "cash" ? `In cash, from ${holder?.name ?? "your"} drawer.` : `By ${PAYMENT_MODE_LABEL[mode]}. Send the money yourself; this only records it.`} The payment ${number} and the dues stay as they are.`,
+      actionLabel: "Save the refund",
+      actionVariant: "primary",
+      onAction: async () => {
+        await onSubmit({ amountPaise, mode, reason: reason.trim(), paidBy: mode === "cash" ? paidBy : undefined });
+        alert.hide();
+      },
+    });
+  }
+
+  return (
+    <Card>
+      <VStack gap={4}>
+        <Heading level={3}>Give money back to {name}</Heading>
+        <PaymentFields label="Amount to give back" description={`Up to ${formatINR(maxPaise)} of payment ${number}.`} max={maxPaise / 100} amount={amount} setAmount={setAmount} mode={mode} setMode={setMode} />
+        {mode === "cash" && holders.length > 1 && <Selector label="Cash comes from" description="It is taken off this person's cash when they close the day." options={holders.map((h) => ({ value: h.id, label: h.name }))} value={paidBy} onChange={(v) => v && setPaidBy(v)} />}
+        <TextInput label="Reason" placeholder="For example: moved away after one week" value={reason} onChange={setReason} isRequired />
+        {!isAmountOk && <Text color="accent" weight="semibold">Enter an amount from ₹1 to {formatINR(maxPaise)}.</Text>}
+        <HStack gap={2}>
+          <Button label="Give back" variant="primary" isDisabled={!isAmountOk || !reason.trim()} onClick={ask} />
+          <Button label="Cancel" variant="ghost" onClick={onCancel} />
+        </HStack>
+      </VStack>
+      {alert.element}
+    </Card>
+  );
+}
+
 /** For actions that need a reason: what will happen, a reason box, and one clear button. */
-export function ReasonPanel({ title, text, actionLabel, placeholder, onSubmit, onCancel }: { title: string; text: string; actionLabel: string; placeholder: string; onSubmit: (reason: string) => Promise<unknown>; onCancel: () => void }) {
+export function ReasonPanel({ title, text, actionLabel, cancelLabel = "Cancel", placeholder, onSubmit, onCancel }: { title: string; text: string; actionLabel: string; cancelLabel?: string; placeholder: string; onSubmit: (reason: string) => Promise<unknown>; onCancel: () => void }) {
   const [reason, setReason] = useState("");
   return (
     <Card>
@@ -91,7 +133,7 @@ export function ReasonPanel({ title, text, actionLabel, placeholder, onSubmit, o
         <TextInput label="Reason" placeholder={placeholder} value={reason} onChange={setReason} isRequired />
         <HStack gap={2}>
           <Button label={actionLabel} variant="primary" isDisabled={!reason.trim()} clickAction={async () => void (await onSubmit(reason.trim()))} />
-          <Button label="Cancel" variant="ghost" onClick={onCancel} />
+          <Button label={cancelLabel} variant="ghost" onClick={onCancel} />
         </HStack>
       </VStack>
     </Card>

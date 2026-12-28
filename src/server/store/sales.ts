@@ -18,6 +18,7 @@ import type { Db, Tx } from "../db/client";
 import { customers, memberships } from "../db/schema";
 import { logAudit } from "./audit";
 import { customerById, customersByPhone, messageCustomer, recordConsent, type Customer } from "./customers";
+import { holdOpenDay } from "./day-close";
 import { issueDocument } from "./documents";
 import { checked, notFound, StoreError } from "./errors";
 import { newId, newToken } from "./ids";
@@ -163,6 +164,7 @@ export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now(
     const period = checked(() => salePeriod(plan, saleStartDay(prev?.endAt.getTime() ?? null, nowMs, input.startOn), bonus));
     const paidPaise = checkPayments(input.payments, bill.total);
     const dueOn = paidPaise < bill.total ? new Date(checked(() => saleDueDay(period.endAt, nowMs, input.dueOn))) : null;
+    await holdOpenDay(tx, org.id, input.staffId, nowMs);
     const isRenewal = prev !== null;
     const [m] = await tx
       .insert(memberships)

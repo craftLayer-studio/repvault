@@ -3,9 +3,9 @@
 import { HStack } from "@astryxdesign/core/Stack";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { formatDateIST, formatINR, sharePapersText, waMeLink, type PaperLink } from "@/domain";
+import { formatDateIST, formatINR, PAYMENT_MODE_LABEL, sharePapersText, waMeLink, type PaperLink, type PaymentMode } from "@/domain";
 import { post } from "@/lib/client";
-import { PayPanel, ReasonPanel, type DueLineView } from "./PayPanel";
+import { PayPanel, ReasonPanel, RefundPanel, type DueLineView } from "./PayPanel";
 import { SellPanel, type Desk } from "./SellPanel";
 import type { useAction } from "./useAction";
 
@@ -14,7 +14,9 @@ export type MoneyTask =
   | { kind: "sell"; id: string; name: string; phone: string; prevEndAt: number | null }
   | { kind: "pay"; id: string; name: string; phone: string; lines: DueLineView[] }
   | { kind: "write_off"; name: string; line: DueLineView }
-  | { kind: "undo_write_off"; name: string; membershipId: string; planName: string; amountPaise: number };
+  | { kind: "undo_write_off"; name: string; membershipId: string; planName: string; amountPaise: number }
+  | { kind: "cancel"; name: string; paymentId: string; number: string; amountPaise: number; mode: PaymentMode }
+  | { kind: "refund"; name: string; phone: string; paymentId: string; number: string; maxPaise: number; holders: { id: string; name: string }[]; me: string };
 
 /** Papers just made, with who they are for. */
 export type FreshPapers = { name: string; phone: string; papers: PaperLink[] };
@@ -56,6 +58,32 @@ export function MoneyPanel({ task, desk, run, onDone, onCancel }: { task: MoneyT
           placeholder="For example: moved to another city"
           onCancel={onCancel}
           onSubmit={async (reason) => (await run(() => post(`/api/owner/dues/${task.line.membershipId}`, { action: "write_off", reason }), `${formatINR(task.line.duePaise)} written off for ${task.name}`)) && onDone(null)}
+        />
+      );
+    case "cancel":
+      return (
+        <ReasonPanel
+          key={task.paymentId}
+          title={`Cancel ${formatINR(task.amountPaise)} by ${PAYMENT_MODE_LABEL[task.mode]} from ${task.name}?`}
+          text={`Use this when payment ${task.number} was entered by mistake. The number stays and shows "Cancelled", and ${formatINR(task.amountPaise)} is due again. If the money did come in and you are returning it, the owner gives it back instead.`}
+          actionLabel="Cancel this payment"
+          cancelLabel="Keep it"
+          placeholder="For example: it was UPI, not cash"
+          onCancel={onCancel}
+          onSubmit={async (reason) => (await run(() => post<{ duesPaise: number }>(`/api/staff/payment/${task.paymentId}/cancel`, { reason }), (r) => `Payment ${task.number} cancelled. ${task.name} now owes ${formatINR(r.duesPaise)}.`)) && onDone(null)}
+        />
+      );
+    case "refund":
+      return (
+        <RefundPanel
+          key={task.paymentId}
+          name={task.name}
+          number={task.number}
+          maxPaise={task.maxPaise}
+          holders={task.holders}
+          me={task.me}
+          onCancel={onCancel}
+          onSubmit={async (r) => finish(await run(() => post<{ papers: PaperLink[] }>(`/api/owner/payment/${task.paymentId}/refund`, r), `${formatINR(r.amountPaise)} given back to ${task.name}`), task)}
         />
       );
     case "undo_write_off":

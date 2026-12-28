@@ -129,14 +129,14 @@ describe("a family on one phone", () => {
 
 describe("setup steps", () => {
   it("tick themselves off as the gym fills up", async () => {
-    const { org } = await realGym(db);
+    const { org, deskId } = await realGym(db);
     const done = async () => (await setupSteps(db, await orgById(db, org.id))).filter((s) => s.isDone).map((s) => s.key);
     expect(await done()).toEqual([]);
     await updateGym(db, org.id, details());
     await addStarterPlans(db, org, 100000);
     expect(await done()).toEqual(["gym", "plans"]);
     const [plan] = await listPlans(db, org.id);
-    await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, payments: [{ mode: "cash", amountPaise: 100000 }], staffId: "stf_x" }, NOW);
+    await sellMembership(db, { orgId: org.id, newCustomer: newPerson("Asha Rao"), planId: plan.id, payments: [{ mode: "cash", amountPaise: 100000 }], staffId: deskId }, NOW);
     expect(await done()).toEqual(["gym", "plans", "members", "payment"]);
   });
 });
