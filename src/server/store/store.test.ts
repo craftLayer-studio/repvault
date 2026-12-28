@@ -68,6 +68,16 @@ describe("walk-in trial QR", () => {
     expect(await code()).toBe(first);
   });
 
+  it("never lets the public form change a choice that is already on file", async () => {
+    const input = { trialToken: org.trialToken, name: "Rohit Kumar", phone: "+919000011111" };
+    await claimTrial(db, { ...input, consentService: true, consentMarketing: false }, NOW);
+    const lead = (await listLeads(db, orgId)).find((l) => l.phone === input.phone)!;
+    // Long after the first pass a stranger types the same phone with the opposite answers.
+    const later = NOW + 200 * DAY_MS;
+    expect((await claimTrial(db, { ...input, consentService: false, consentMarketing: true }, later)).outcome).toBe("issued");
+    expect(await consentState(db, orgId, lead.id)).toEqual({ service: true, marketing: false });
+  });
+
   it("rejects a bad token and existing members", async () => {
     await expect(claimTrial(db, { trialToken: "nope", name: "X Y", phone: "+919000011111", consentService: false, consentMarketing: false }, NOW)).rejects.toThrow(/not found/);
     const [m] = await db.select().from(customers).where(eq(customers.kind, "member")).limit(1);
@@ -176,6 +186,15 @@ describe("memberships, payments and dues", () => {
     // The entrance check-in screen agrees with the member page.
     const scan = await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: m.accessToken }, NOW);
     expect(scan).toMatchObject({ kind: "member", status: "active", daysToExpiry: 33 });
+  });
+
+  it("treats the same plan sold twice within seconds as a second tap", async () => {
+    const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expired")!;
+    const sale = { orgId, customerId: m.id, planId: (await monthly()).id, paidPaise: 0, mode: "cash" as const };
+    const taps = await Promise.allSettled([sellMembership(db, sale, NOW), sellMembership(db, sale, NOW + 400)]);
+    expect(taps.map((t) => t.status).sort()).toEqual(["fulfilled", "rejected"]);
+    await expect(sellMembership(db, sale, NOW + 5_000)).rejects.toThrow(/a moment ago/);
+    expect((await sellMembership(db, sale, NOW + HOUR_MS)).isRenewal).toBe(true);
   });
 
   it("renews from the member page via simulated UPI payment", async () => {

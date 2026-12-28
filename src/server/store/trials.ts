@@ -2,7 +2,7 @@ import { and, desc, eq, gte } from "drizzle-orm";
 import { DAY_MS, isTrialValid, trialPassText, trialWindow } from "@/domain";
 import type { Db } from "../db/client";
 import { customers, trialPasses } from "../db/schema";
-import { customerByPhone, messageCustomer, recordConsent } from "./customers";
+import { customerByPhone, messageCustomer, recordFirstConsent } from "./customers";
 import { newId, newToken, trialCode } from "./ids";
 import { orgByTrialToken } from "./org";
 
@@ -57,7 +57,7 @@ export async function claimTrial(db: Db, input: ClaimTrialInput, nowMs = Date.no
         })
         .returning();
     }
-    await recordConsent(tx, org.id, customer.id, { service: input.consentService, marketing: input.consentMarketing }, "qr_web", now);
+    await recordFirstConsent(tx, org.id, customer.id, { service: input.consentService, marketing: input.consentMarketing }, "qr_web", now);
     const w = trialWindow(nowMs);
     const code = trialCode();
     await tx.insert(trialPasses).values({ id: newId("trl"), orgId: org.id, customerId: customer.id, code, validFrom: new Date(w.validFrom), validUntil: new Date(w.validUntil), createdAt: now });

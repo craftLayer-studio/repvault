@@ -50,6 +50,19 @@ export async function recordConsent(
   if (rows.length) await tx.insert(consentRecords).values(rows);
 }
 
+/**
+ * Record what a public form says, but only for a purpose with no answer on file. The form cannot prove who
+ * typed the phone, so it must not change a choice that the person already made.
+ */
+export async function recordFirstConsent(tx: Db | Tx, orgId: string, customerId: string, choices: Record<ConsentPurpose, boolean>, channel: ConsentChannel, now: Date): Promise<void> {
+  const answered = await tx
+    .selectDistinct({ purpose: consentRecords.purpose })
+    .from(consentRecords)
+    .where(and(eq(consentRecords.orgId, orgId), eq(consentRecords.customerId, customerId)));
+  const open = Object.fromEntries(Object.entries(choices).filter(([purpose]) => !answered.some((a) => a.purpose === purpose)));
+  await recordConsent(tx, orgId, customerId, open, channel, now);
+}
+
 export async function consentState(db: Db | Tx, orgId: string, customerId: string): Promise<Record<ConsentPurpose, boolean>> {
   const rows = await db
     .select()

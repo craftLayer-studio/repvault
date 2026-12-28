@@ -180,6 +180,9 @@ export interface SellInput {
   consentChannel?: "desk" | "member_page";
 }
 
+/** The same plan sold twice to one member within this time is a second tap, not a second sale. */
+const DOUBLE_TAP_MS = 30_000;
+
 /**
  * Sell a new membership or a renewal. The price comes from the plan (`planPrice`), never the client.
  * Renewals start the day after the current one ends, so early renewers lose nothing.
@@ -225,11 +228,16 @@ export async function sellMembership(db: Db, input: SellInput, nowMs = Date.now(
       throw new StoreError(400, "Pick a member or enter a new one");
     }
 
+    // Two sales to one member wait for each other, so the second sees the first one's dates.
+    await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.orgId, org.id), eq(customers.id, customer.id))).for("update");
     const { total } = planPrice(org, plan);
     if (!Number.isInteger(input.paidPaise) || input.paidPaise < 0 || input.paidPaise > total) {
       throw new StoreError(400, `Amount paid must be between ₹0 and the plan total`);
     }
     const prev = await latestMembership(tx, org.id, customer.id);
+    if (prev && prev.planId === plan.id && Math.abs(nowMs - prev.createdAt.getTime()) < DOUBLE_TAP_MS) {
+      throw new StoreError(409, `${plan.name} was sold to ${customer.name} a moment ago. Open the member's page before you sell it again.`);
+    }
     const isRenewal = prev !== null;
     const period = periodFor(plan.durationDays, renewalFirstDay(prev ? toPeriod(prev) : null, nowMs));
     const [m] = await tx

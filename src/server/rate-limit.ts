@@ -16,6 +16,7 @@ export function rateLimit(key: string, limit: number, windowMs: number, nowMs = 
   if (w.count > limit) throw new StoreError(429, "Too many requests. Please wait a minute and try again.");
 }
 
+/** Cloudflare sets cf-connecting-ip itself. A caller can send any x-forwarded-for, so that is only a fallback for local runs. */
 export function clientIp(request: Request): string {
-  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "local";
+  return request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 }
