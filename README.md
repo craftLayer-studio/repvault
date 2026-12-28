@@ -24,7 +24,7 @@ The first request creates a local Postgres (PGlite) database in `./.data/pglite`
 | `pnpm build` / `pnpm start` | Production build and server |
 | `pnpm typecheck` / `pnpm lint` / `pnpm test` | Quality gates (CI runs all of them plus the build) |
 | `pnpm db:migrate` | Apply the committed migrations in `drizzle/` to `DATABASE_URL` |
-| `pnpm db:seed` | Seed an empty database (safe to run twice); `pnpm db:seed --reset` wipes and reseeds the demo gym |
+| `pnpm db:seed` | Seed an empty database (safe to run twice); `pnpm db:seed --reset` wipes and reseeds the demo gym only; other gyms in the database stay as they are |
 | `pnpm db:generate` | Generate a SQL migration after changing `src/server/db/schema.ts` |
 | `pnpm exec astryx doctor --built .` | Check Astryx design-system usage |
 
@@ -73,7 +73,8 @@ The demo gym is **Kesari Forge Fitness (Demo)**, a fictional gym in Indore with 
 7. **Messages** (`/owner/messages`): every WhatsApp message the app prepared, marked "Prepared (demo, not sent)", with consent-skipped messages marked too. Nothing leaves the app.
 8. **Member page** (`/m/<token>`, a private link): opening it links the phone for one-tap check-in. Renew with a UPI intent link (`upi://pay?...`), "Demo: paid" simulates the payment, book a PT slot, and switch WhatsApp consent on or off.
 9. **PT sessions** (`/pt`): book for a member, mark done / no-show, and see trainer commission for the month.
-10. **Settings** (`/owner/settings`): plans, printable QR sheet (`/owner/qr`), DPDP data export and erase, and demo reset.
+10. **Settings** (`/owner/settings`): gym details with the GST question, plans at their final price (length in months or days), printable QR sheet (`/owner/qr`), DPDP data export and erase, and demo reset. The demo gym keeps its name, address, UPI ID and WhatsApp number, because every visitor shares it. A gym that is not set up yet sees a checklist here and on the dashboard.
+11. **Import members** (`/owner/import`, from Settings): tap **Use the sample list**, then **Check the rows**. The sample has two people on one phone, a plan the gym does not know, a short number and a number Excel turned into `9.811E+09`. Choose what the unknown plan is, fix a number in place, then **Add**. The rows left out can be downloaded as CSV, and **Undo** works for 24 hours. Do not paste real members into the demo.
 
 ## Features: built vs planned
 
@@ -81,13 +82,13 @@ The demo gym is **Kesari Forge Fitness (Demo)**, a fictional gym in Indore with 
 |---|---|---|
 | R2 | Entrance QR check-in from a linked phone, desk check-in, live attendance | Built (a typed number goes to the desk; desk confirmation cards and a changing code are planned) |
 | R3 | Walk-in trial QR, consented phone capture, lead pipeline | Built (the desk checks walk-ins in) |
-| R4 | Plans, GST only for gyms with a GSTIN, part-payments, dues over current and expired plans, freeze, invoice numbers | Built (invoice PDF and editing the GSTIN in Settings not built) |
+| R4 | Plans, GST only for gyms with a GSTIN, part-payments, dues over current and expired plans, freeze, invoice numbers | Built (invoice page not built) |
 | R5 | WhatsApp renewal (T-7, T-3, T-0, T+3, T+10 win-back) and dues reminders with UPI link | Built, prepared in the outbox, not sent |
 | R6 | Rule-based churn alerts and at-risk list with outreach log | Built |
 | R7 | Owner dashboard: active, expiring, revenue, attendance trend, peak hours, leads | Built |
 | R8 | DPDP consent (two separate opt-ins, notice version), opt-out, export, erase | Built |
 | R9 | PT booking (desk and member self-booking), session sign-off, commission report | Built (PT packs and payment for PT not built) |
-| R1 | Setup wizard and Excel import | Not built (plans editable in Settings; demo is seeded) |
+| R1 | Gym setup and member import | Built: gym details, GST question, starter plans from one monthly price, setup checklist, and import by paste or CSV with column matching, preview, fixing in place and undo (reading `.xlsx` files directly is not built) |
 | R10-R20 | Class booking, diet plans, reviews, referrals, campaigns, challenges, turnstiles, multi-branch | Planned |
 
 Integrations are adapters: `simulated` WhatsApp writes to the `outbox` table and sends nothing (rows are stored with the status `sent`, and people read "Prepared (demo, not sent)"); payments use free UPI intent links, confirmed at the desk (or by the demo button). No real API keys or third-party calls.

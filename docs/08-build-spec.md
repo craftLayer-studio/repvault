@@ -1,6 +1,10 @@
 # 08 Build spec: RepVault
 
-> **Status, 29 December 2026:** the safety fixes that need no database change are done. Where this file says what the code does "today", it means the code before those fixes; the [README](../README.md) says what is built now. Features that need new tables are not built yet.
+> **Status, 29 December 2026:** the safety fixes that need no database change are done. Where this file says what the code does "today", it means the code before those fixes; the [README](../README.md) says what is built now. Features that need new tables are built on branch `next` and are not live:
+>
+> - Slice 2, gym setup and member import: on branch `next`, needs migration 0001.
+>
+> The other features are not built yet.
 
 This turns the findings in [07-deep-research.md](07-deep-research.md) into work. Every source link and access date is in 07. Numbers marked (estimate) are our own starting values and should sit in one place in the code, so they are easy to change.
 
