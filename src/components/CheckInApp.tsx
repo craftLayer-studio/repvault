@@ -10,22 +10,24 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Card } from "@astryxdesign/core/Card";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { List, ListItem } from "@astryxdesign/core/List";
-import { formatDateIST, formatINR, formatPhone, type AttendanceDay, type MembershipStatus } from "@/domain";
+import { formatDateIST, formatINR, type AttendanceDay, type MembershipStatus } from "@/domain";
 import { PunchCard } from "./PunchCard";
 import { post } from "@/lib/client";
 import { PublicFrame } from "./PublicFrame";
+import { ShowAtDesk } from "./ShowAtDesk";
 
 type Result =
   | { result: "checked_in" | "already"; kind: "member"; firstName: string; status: MembershipStatus; daysToExpiry: number; planName: string; duesPaise: number; memberUrl: string; card: AttendanceDay[] }
   | { result: "checked_in" | "already"; kind: "trial"; firstName: string; trialCode: string; card: AttendanceDay[] }
   | { result: "expired"; firstName: string; planName: string | null; endAt: number | null; memberUrl: string }
-  | { result: "not_found" };
+  | { result: "frozen"; firstName: string; planName: string; backOn: number }
+  | { result: "show_at_desk"; message: string };
 
 const path = (url: string) => new URL(url).pathname;
 
-export function CheckInApp(props: { gym: string; isDemo: boolean; token: string; trialPath: string; rememberedName: string | null; demoPhones: { label: string; phone: string }[] }) {
+export function CheckInApp(props: { gym: string; isDemo: boolean; token: string; trialPath: string; linkedName: string | null; demoMembers: { label: string; path: string }[] }) {
   const [phone, setPhone] = useState("");
-  const [remembered, setRemembered] = useState(props.rememberedName);
+  const [linkedName, setLinkedName] = useState(props.linkedName);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,7 +43,7 @@ export function CheckInApp(props: { gym: string; isDemo: boolean; token: string;
   if (result) {
     return (
       <PublicFrame gym={props.gym} isDemo={props.isDemo}>
-        <ResultView r={result} trialPath={props.trialPath} />
+        {result.result === "show_at_desk" ? <ShowAtDesk message={result.message} phone={phone} isDemo={props.isDemo} deskTab="members" /> : <ResultView r={result} />}
         <Button label="Done" variant="ghost" onClick={() => setResult(null)} />
       </PublicFrame>
     );
@@ -54,28 +56,23 @@ export function CheckInApp(props: { gym: string; isDemo: boolean; token: string;
         <Text color="secondary">Scan, tap, train. Your visit is logged for your streak and the gym&apos;s attendance.</Text>
       </VStack>
       {error && <Banner status="error" title={error} />}
-      {remembered ? (
+      {linkedName ? (
         <VStack gap={3}>
-          <Button label={`Check in as ${remembered}`} variant="primary" size="lg" width="100%" clickAction={() => checkIn(true)} />
-          <Button label="Not you? Use another number" variant="ghost" onClick={() => setRemembered(null)} />
+          <Button label={`Check in as ${linkedName}`} variant="primary" size="lg" width="100%" clickAction={() => checkIn(true)} />
+          <Button label="Not you? Use another number" variant="ghost" onClick={() => setLinkedName(null)} />
         </VStack>
       ) : (
         <VStack gap={3}>
           <TextInput label="Mobile number" description="The number you gave at the desk" type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={phone} onChange={setPhone} onEnter={() => void checkIn(false)} size="lg" />
-          <Button label="Check in" variant="primary" size="lg" width="100%" clickAction={() => checkIn(false)} />
+          <Button label="Continue" variant="primary" size="lg" width="100%" clickAction={() => checkIn(false)} />
           <Text type="supporting" color="secondary">
-            This phone will remember you for one-tap check-in next time.
+            Want one-tap check-in? Open your own member page once on this phone. The desk can give you the link.
           </Text>
-          {props.demoPhones.length > 0 && (
+          {props.demoMembers.length > 0 && (
             <Card padding={3} variant="muted">
-              <List density="compact" edge="flush" header={<Text type="label">Demo: tap a member to fill their number</Text>}>
-                {props.demoPhones.map((d) => (
-                  <ListItem
-                    key={d.phone}
-                    label={d.label}
-                    description={<Text type="supporting" color="secondary" hasTabularNumbers>{formatPhone(d.phone)}</Text>}
-                    endContent={<Button label="Use" size="sm" onClick={() => setPhone(formatPhone(d.phone))} />}
-                  />
+              <List density="compact" edge="flush" header={<Text type="label">Demo: open a member&apos;s page to link this phone as theirs</Text>}>
+                {props.demoMembers.map((d) => (
+                  <ListItem key={d.path} label={d.label} endContent={<Button label="Open page" size="sm" href={d.path} />} />
                 ))}
               </List>
             </Card>
@@ -87,13 +84,14 @@ export function CheckInApp(props: { gym: string; isDemo: boolean; token: string;
   );
 }
 
-function ResultView({ r, trialPath }: { r: Result; trialPath: string }) {
-  if (r.result === "not_found") {
+function ResultView({ r }: { r: Exclude<Result, { result: "show_at_desk" }> }) {
+  if (r.result === "frozen") {
     return (
-      <VStack gap={3}>
-        <Banner status="warning" title="We could not find a membership for this number" description="Check the number, ask at the desk, or claim a free trial." />
-        <Button label="Get a free trial pass" variant="primary" href={trialPath} />
-      </VStack>
+      <Banner
+        status="error"
+        title={`Hi ${r.firstName}, your ${r.planName} membership is frozen`}
+        description={`You can check in again from ${formatDateIST(r.backOn)}. The frozen days are added to your end date.`}
+      />
     );
   }
   if (r.result === "expired") {
@@ -136,7 +134,6 @@ function ResultView({ r, trialPath }: { r: Result; trialPath: string }) {
         <MetadataList>
           <MetadataListItem label="Plan">{r.planName}</MetadataListItem>
           <MetadataListItem label="Valid for">{r.daysToExpiry === 0 ? "Last day today" : `${r.daysToExpiry} more days`}</MetadataListItem>
-          {r.status === "frozen" && <MetadataListItem label="Status">Frozen</MetadataListItem>}
         </MetadataList>
       </Card>
       {r.daysToExpiry <= 7 && (

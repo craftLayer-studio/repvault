@@ -129,9 +129,9 @@ export default function Landing({ demo }: LandingProps) {
               <VStack gap={3}>
                 <Heading level={2}>Two QR codes at the door. That is the whole install.</Heading>
                 <Text color="secondary" textWrap="pretty">
-                  Members scan the left one to check in: first time with their phone number, then one tap. Walk-ins scan the
-                  right one for a free trial pass, and their number lands in your lead list with their WhatsApp consent. No
-                  app, no fingerprint scanner, no biometric data.
+                  Members scan the left one to check in: one tap, once they have opened their own page on that phone. Walk-ins
+                  scan the right one for a free trial pass, and their number lands in your lead list with their WhatsApp
+                  consent. No app, no fingerprint scanner, no biometric data.
                 </Text>
                 <Text type="supporting" color="secondary">
                   These are the demo gym&apos;s real codes. Scan one with your phone camera, or open it here.

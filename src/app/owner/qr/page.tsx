@@ -18,8 +18,8 @@ export default async function QrPage() {
     <QrSheet
       gym={org.name}
       codes={[
-        { title: "Members: scan to check in", subtitle: "One tap after your first scan", qr: await qrDataUri(checkin), url: checkin },
-        { title: "New here? Free trial pass", subtitle: "Scan, enter your number, train today", qr: await qrDataUri(trial), url: trial },
+        { title: "Members: scan to check in", subtitle: "One tap on a linked phone. First time? Ask the desk.", qr: await qrDataUri(checkin), url: checkin },
+        { title: "New here? Free trial pass", subtitle: "Scan, enter your number, show it at the desk", qr: await qrDataUri(trial), url: trial },
       ]}
     />
   );

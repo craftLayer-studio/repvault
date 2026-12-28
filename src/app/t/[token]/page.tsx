@@ -11,5 +11,5 @@ export default async function TrialPage({ params }: PageProps<"/t/[token]">) {
   const { token } = await params;
   const org = await orgByTrialToken(await getDb(), token).catch(() => null);
   if (!org) notFound();
-  return <TrialForm gym={org.name} city={org.city} isDemo={org.isDemo} token={token} checkinPath={`/c/${org.checkinToken}`} />;
+  return <TrialForm gym={org.name} city={org.city} isDemo={org.isDemo} token={token} />;
 }

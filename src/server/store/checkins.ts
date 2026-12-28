@@ -1,10 +1,10 @@
 import { and, desc, eq, gte, inArray, isNull } from "drizzle-orm";
-import { attendanceDays, DAY_MS, daysToExpiry, dues, HOUR_MS, isTrialValid, membershipStatus, startOfDayIST, type AttendanceDay, type MembershipStatus } from "@/domain";
+import { attendanceDays, checkInBlock, DAY_MS, daysToExpiry, HOUR_MS, isTrialValid, membershipStatus, startOfDayIST, type AttendanceDay, type MembershipStatus } from "@/domain";
 import type { Db } from "../db/client";
 import { checkIns, customers, trialPasses } from "../db/schema";
-import { customerByAccessToken, customerById, customerByPhone, type Customer } from "./customers";
+import { customerByAccessToken, customerById, type Customer } from "./customers";
 import { newId } from "./ids";
-import { currentMembership, latestMembership, memberLink, summarize, toPeriod } from "./memberships";
+import { currentMembership, customerDues, latestMembership, memberLink, summarize, toPeriod } from "./memberships";
 import { orgByCheckinToken, orgById, type Org } from "./org";
 
 /** A second scan within this window does not create another check-in. */
@@ -14,7 +14,14 @@ export type CheckInResult =
   | { result: "checked_in" | "already"; kind: "member"; firstName: string; status: MembershipStatus; daysToExpiry: number; planName: string; duesPaise: number; memberUrl: string; accessToken: string }
   | { result: "checked_in" | "already"; kind: "trial"; firstName: string; trialCode: string; accessToken: string }
   | { result: "expired"; firstName: string; planName: string | null; endAt: number | null; memberUrl: string; accessToken: string }
+  | { result: "frozen"; firstName: string; planName: string; backOn: number; memberUrl: string; accessToken: string }
   | { result: "not_found" };
+
+/**
+ * The one answer to a phone number typed on a public page. Anyone can type anyone's number, so it is
+ * the same whether or not the gym knows it, and it does nothing but point to the desk.
+ */
+export const SHOW_AT_DESK = { result: "show_at_desk", message: "Please show this at the desk." } as const;
 
 async function checkIn(db: Db, org: Org, customer: Customer, method: "self_qr" | "desk", nowMs: number): Promise<CheckInResult> {
   const now = new Date(nowMs);
@@ -48,8 +55,12 @@ async function checkIn(db: Db, org: Org, customer: Customer, method: "self_qr" |
 
   const m = await currentMembership(db, org.id, customer.id, nowMs);
   const s = m ? summarize(m, nowMs) : null;
-  if (!m || !s || s.status === "expired" || s.status === "upcoming") {
+  const block = s ? checkInBlock(s.status) : "expired";
+  if (!m || !s || block === "expired") {
     return { result: "expired", firstName, planName: m?.planName ?? null, endAt: s?.endAt ?? null, memberUrl: memberLink(customer), accessToken: customer.accessToken };
+  }
+  if (block === "frozen") {
+    return { result: "frozen", firstName, planName: m.planName, backOn: s.frozenUntil!, memberUrl: memberLink(customer), accessToken: customer.accessToken };
   }
   // Renewed early: the member is covered until the renewal ends, as on their member page.
   const latest = await latestMembership(db, org.id, customer.id);
@@ -60,7 +71,7 @@ async function checkIn(db: Db, org: Org, customer: Customer, method: "self_qr" |
     status: covered ? membershipStatus(covered, nowMs) : s.status,
     daysToExpiry: covered ? daysToExpiry(covered, nowMs) : s.daysToExpiry,
     planName: m.planName,
-    duesPaise: dues(m.totalPaise, m.paidPaise),
+    duesPaise: await customerDues(db, org.id, customer.id),
     memberUrl: memberLink(customer),
     accessToken: customer.accessToken,
   };
@@ -70,22 +81,13 @@ async function checkIn(db: Db, org: Org, customer: Customer, method: "self_qr" |
 }
 
 /**
- * Entrance QR check-in. The member identifies by phone the first time; the page then remembers
- * the device (member access token) so later scans are one tap.
+ * Entrance QR check-in from a linked phone: one the member opened their own page on, which holds
+ * their access token. There is no check-in by phone number here; that is for the desk.
  */
-export async function selfCheckIn(
-  db: Db,
-  input: { checkinToken: string; phone?: string; accessToken?: string },
-  nowMs = Date.now(),
-): Promise<CheckInResult> {
+export async function selfCheckIn(db: Db, input: { checkinToken: string; accessToken: string }, nowMs = Date.now()): Promise<CheckInResult> {
   const org = await orgByCheckinToken(db, input.checkinToken);
-  let customer: Customer | null = null;
-  if (input.accessToken) {
-    customer = await customerByAccessToken(db, input.accessToken).catch(() => null);
-    if (customer && customer.orgId !== org.id) customer = null;
-  }
-  if (!customer && input.phone) customer = await customerByPhone(db, org.id, input.phone);
-  if (!customer) return { result: "not_found" };
+  const customer = await customerByAccessToken(db, input.accessToken).catch(() => null);
+  if (!customer || customer.orgId !== org.id) return { result: "not_found" };
   return checkIn(db, org, customer, "self_qr", nowMs);
 }
 

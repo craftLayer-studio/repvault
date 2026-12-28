@@ -3,7 +3,6 @@ import { DAY_MS, isTrialValid, trialPassText, trialWindow } from "@/domain";
 import type { Db } from "../db/client";
 import { customers, trialPasses } from "../db/schema";
 import { customerByPhone, messageCustomer, recordConsent } from "./customers";
-import { StoreError } from "./errors";
 import { newId, newToken, trialCode } from "./ids";
 import { orgByTrialToken } from "./org";
 
@@ -19,14 +18,17 @@ export interface ClaimTrialInput {
 /** One free trial per phone number per gym every 90 days. */
 export const TRIAL_COOLDOWN_DAYS = 90;
 
-export async function claimTrial(db: Db, input: ClaimTrialInput, nowMs = Date.now()) {
+/** What a claim led to. For staff and tests only: telling the visitor would reveal who the gym knows. */
+export type TrialClaim =
+  | { outcome: "issued"; whatsapp: "sent" | "skipped" | "duplicate" }
+  | { outcome: "still_valid" | "used_recently" | "already_member" };
+
+export async function claimTrial(db: Db, input: ClaimTrialInput, nowMs = Date.now()): Promise<TrialClaim> {
   const now = new Date(nowMs);
   const org = await orgByTrialToken(db, input.trialToken);
   return db.transaction(async (tx) => {
     let customer = await customerByPhone(tx, org.id, input.phone);
-    if (customer?.kind === "member") {
-      throw new StoreError(409, "This number already has a membership here. Use the check-in QR instead.");
-    }
+    if (customer?.kind === "member") return { outcome: "already_member" };
     if (customer) {
       const [last] = await tx
         .select()
@@ -35,9 +37,9 @@ export async function claimTrial(db: Db, input: ClaimTrialInput, nowMs = Date.no
         .orderBy(desc(trialPasses.createdAt))
         .limit(1);
       if (last && isTrialValid({ validFrom: last.validFrom.getTime(), validUntil: last.validUntil.getTime() }, nowMs)) {
-        return { gym: org.name, name: customer.name, code: last.code, validUntil: last.validUntil.getTime(), whatsapp: "duplicate" as const, accessToken: customer.accessToken, existing: true };
+        return { outcome: "still_valid" };
       }
-      if (last) throw new StoreError(409, "This number has already used a free trial recently. Ask at the desk about plans.");
+      if (last) return { outcome: "used_recently" };
     } else {
       [customer] = await tx
         .insert(customers)
@@ -66,6 +68,6 @@ export async function claimTrial(db: Db, input: ClaimTrialInput, nowMs = Date.no
       { template: "trial_pass", category: "utility", body: trialPassText({ name: customer.name, gym: org.name, code, validUntil: w.validUntil }) },
       now,
     );
-    return { gym: org.name, name: customer.name, code, validUntil: w.validUntil, whatsapp, accessToken: customer.accessToken, existing: false };
+    return { outcome: "issued", whatsapp };
   });
 }

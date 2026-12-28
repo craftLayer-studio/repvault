@@ -50,7 +50,7 @@ export function DemoHub({ gym, city, checkin, trial, members, staff }: DemoHubPr
           <Heading level={1}>Try RepVault as…</Heading>
           <Text color="secondary" textWrap="pretty">
             {gym} is a fictional gym in {city} with about 45 members, walk-in leads and five weeks of check-ins. Pick a role;
-            each one opens a working screen. WhatsApp messages go to a simulated outbox and UPI payments are simulated.
+            each one opens a working screen. WhatsApp messages are prepared in an outbox and never sent; UPI payments are simulated.
           </Text>
         </VStack>
 
@@ -73,12 +73,12 @@ export function DemoHub({ gym, city, checkin, trial, members, staff }: DemoHubPr
             />
             <ListItem
               label="A member at the door"
-              description={supporting(firstMember ? `Scan the entrance QR and check in. Try ${formatPhone(firstMember.phone)} (${firstMember.name.split(" ")[0]}).` : "Scan the entrance QR and check in.")}
-              endContent={<Button label="Check in" href={checkin.path} />}
+              description={supporting("Open a member's own page: that links this phone to them. The entrance QR then checks them in with one tap.")}
+              endContent={<Button label={firstMember ? `Open ${firstMember.name.split(" ")[0]}'s page` : "Go to the entrance"} href={firstMember?.path ?? checkin.path} />}
             />
             <ListItem
               label="A walk-in"
-              description={supporting("Scan the trial QR and claim a free pass with any 10-digit mobile number. Consent boxes start unticked.")}
+              description={supporting("Scan the trial QR and ask for a free pass with any 10-digit mobile number. Consent boxes start unticked. The desk then finds the lead and checks them in.")}
               endContent={<Button label="Get a trial pass" href={trial.path} />}
             />
           </List>
@@ -86,13 +86,13 @@ export function DemoHub({ gym, city, checkin, trial, members, staff }: DemoHubPr
 
         <VStack gap={3}>
           <Heading level={2}>Member pages</Heading>
-          <Text color="secondary">Every WhatsApp a member gets links to their own page: renew by UPI, book PT, switch messages on or off.</Text>
+          <Text color="secondary">Each member has a private page: renew by UPI, book PT, switch messages on or off. Opening it links the phone for one-tap check-in.</Text>
           <Table
             data={members}
             idKey="path"
             columns={[
               { key: "name", header: "Member", renderCell: (m) => <VStack gap={0}><Text type="label">{m.name}</Text><Text type="supporting" color="secondary">{m.why}</Text></VStack> },
-              { key: "phone", header: "Phone for check-in", renderCell: (m) => <Text hasTabularNumbers>{formatPhone(m.phone)}</Text> },
+              { key: "phone", header: "Phone", renderCell: (m) => <Text hasTabularNumbers>{formatPhone(m.phone)}</Text> },
               { key: "path", header: "", renderCell: (m) => <Button label="Open page" size="sm" href={m.path} /> },
             ]}
           />

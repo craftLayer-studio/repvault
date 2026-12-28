@@ -1,8 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
-import { addGst, DAY_MS, HOUR_MS, startOfDayIST } from "@/domain";
+import { desc, eq } from "drizzle-orm";
+import { DAY_MS, HOUR_MS, planPrice, reminderStage, startOfDayIST } from "@/domain";
 import { createMemoryDb, type Db } from "../db/client";
-import { checkIns, customers, orgs, outbox, plans, staff } from "../db/schema";
+import { checkIns, customers, memberships, orgs, outbox, payments, plans, staff } from "../db/schema";
 import { resetDb, seedDemo, DEMO } from "../db/seed";
 import { demoStaffSession, requestOtp, verifyOtp } from "./auth";
 import { runDailyAutomations, nudgeAtRisk, listOutbox } from "./automations";
@@ -47,39 +47,42 @@ describe("seed", () => {
 describe("walk-in trial QR", () => {
   it("captures a lead with separate consents and sends the pass only with service consent", async () => {
     const r = await claimTrial(db, { trialToken: org.trialToken, name: "Rohit Kumar", phone: "+919000011111", consentService: true, consentMarketing: false }, NOW);
-    expect(r.code).toMatch(/^TRY-\d{4}$/);
-    expect(r.whatsapp).toBe("sent");
+    expect(r).toMatchObject({ outcome: "issued", whatsapp: "sent" });
     const leads = await listLeads(db, orgId);
     const lead = leads.find((l) => l.phone === "+919000011111")!;
+    expect(lead.trialCode).toMatch(/^TRY-\d{4}$/);
     expect(lead.stage).toBe("new");
     expect(lead.consent).toEqual({ service: true, marketing: false });
 
     const r2 = await claimTrial(db, { trialToken: org.trialToken, name: "Silent Lead", phone: "+919000022222", consentService: false, consentMarketing: false }, NOW);
-    expect(r2.whatsapp).toBe("skipped");
+    expect(r2).toMatchObject({ outcome: "issued", whatsapp: "skipped" });
   });
 
-  it("returns the same pass on a repeat scan today and blocks a second trial later", async () => {
+  it("keeps the same pass on a repeat scan today and gives no second trial later", async () => {
     const input = { trialToken: org.trialToken, name: "Rohit Kumar", phone: "+919000011111", consentService: true, consentMarketing: true };
-    const a = await claimTrial(db, input, NOW);
-    const b = await claimTrial(db, input, NOW + HOUR_MS);
-    expect(b.code).toBe(a.code);
-    await expect(claimTrial(db, input, NOW + 5 * DAY_MS)).rejects.toThrow(/already used a free trial/);
+    const code = async () => (await listLeads(db, orgId)).find((l) => l.phone === "+919000011111")!.trialCode;
+    await claimTrial(db, input, NOW);
+    const first = await code();
+    expect((await claimTrial(db, input, NOW + HOUR_MS)).outcome).toBe("still_valid");
+    expect((await claimTrial(db, input, NOW + 5 * DAY_MS)).outcome).toBe("used_recently");
+    expect(await code()).toBe(first);
   });
 
   it("rejects a bad token and existing members", async () => {
     await expect(claimTrial(db, { trialToken: "nope", name: "X Y", phone: "+919000011111", consentService: false, consentMarketing: false }, NOW)).rejects.toThrow(/not found/);
     const [m] = await db.select().from(customers).where(eq(customers.kind, "member")).limit(1);
-    await expect(claimTrial(db, { trialToken: org.trialToken, name: "X Y", phone: m.phone, consentService: false, consentMarketing: false }, NOW)).rejects.toThrow(/already has a membership/);
+    expect((await claimTrial(db, { trialToken: org.trialToken, name: "X Y", phone: m.phone, consentService: false, consentMarketing: false }, NOW)).outcome).toBe("already_member");
   });
 
-  it("checks a trial lead in once and marks them visited", async () => {
+  it("checks a trial lead in at the desk once and marks them visited", async () => {
     await claimTrial(db, { trialToken: org.trialToken, name: "Rohit Kumar", phone: "+919000011111", consentService: true, consentMarketing: false }, NOW);
-    const r = await selfCheckIn(db, { checkinToken: org.checkinToken, phone: "+919000011111" }, NOW + HOUR_MS);
+    const find = async () => (await listLeads(db, orgId)).find((l) => l.phone === "+919000011111")!;
+    const r = await deskCheckIn(db, orgId, (await find()).id, NOW + HOUR_MS);
     expect(r.result).toBe("checked_in");
-    const lead = (await listLeads(db, orgId)).find((l) => l.phone === "+919000011111")!;
+    const lead = await find();
     expect(lead.stage).toBe("visited");
     expect(lead.trialUsed).toBe(true);
-    const next = await selfCheckIn(db, { checkinToken: org.checkinToken, phone: "+919000011111" }, NOW + 2 * DAY_MS);
+    const next = await deskCheckIn(db, orgId, lead.id, NOW + 2 * DAY_MS);
     expect(next.result).toBe("expired");
   });
 });
@@ -87,7 +90,7 @@ describe("walk-in trial QR", () => {
 describe("entrance QR check-in", () => {
   it("checks in an active member, dedupes rapid rescans, and appears live", async () => {
     const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "active")!;
-    const r = await selfCheckIn(db, { checkinToken: org.checkinToken, phone: m.phone }, NOW);
+    const r = await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: m.accessToken }, NOW);
     expect(r.result).toBe("checked_in");
     const again = await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: m.accessToken }, NOW + 10 * 60_000);
     expect(again.result).toBe("already");
@@ -97,14 +100,39 @@ describe("entrance QR check-in", () => {
 
   it("refuses expired members and points them to renewal", async () => {
     const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expired")!;
-    const r = await selfCheckIn(db, { checkinToken: org.checkinToken, phone: m.phone }, NOW);
+    const r = await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: m.accessToken }, NOW);
     expect(r.result).toBe("expired");
     if (r.result === "expired") expect(r.memberUrl).toContain(`/m/${m.accessToken}`);
   });
 
-  it("does not accept another gym's member token, and reports unknown numbers", async () => {
-    expect((await selfCheckIn(db, { checkinToken: org.checkinToken, phone: "+919999999999" }, NOW)).result).toBe("not_found");
-    await expect(selfCheckIn(db, { checkinToken: "bad", phone: "+919999999999" }, NOW)).rejects.toThrow();
+  it("does not accept another gym's member token or an unknown one", async () => {
+    const other = await seedDemo(db, NOW);
+    const [theirs] = await listMembers(db, other.orgId, NOW);
+    expect((await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: theirs.accessToken }, NOW)).result).toBe("not_found");
+    expect((await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: "stale" }, NOW)).result).toBe("not_found");
+    await expect(selfCheckIn(db, { checkinToken: "bad", accessToken: theirs.accessToken }, NOW)).rejects.toThrow();
+  });
+
+  it("keeps frozen members out at the QR and at the desk, and says when they are back", async () => {
+    const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "active")!;
+    await db.delete(checkIns).where(eq(checkIns.customerId, m.id));
+    // Checked in this morning, then frozen: a rescan must not read as "already in".
+    await deskCheckIn(db, orgId, m.id, NOW);
+    await freezeMembership(db, orgId, m.membership!.id, 10, NOW + HOUR_MS);
+    const back = startOfDayIST(NOW) + 10 * DAY_MS;
+    for (const at of [NOW + 2 * HOUR_MS, back - 1]) {
+      expect(await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: m.accessToken }, at)).toMatchObject({ result: "frozen", backOn: back });
+      expect(await deskCheckIn(db, orgId, m.id, at)).toMatchObject({ result: "frozen", backOn: back });
+    }
+    expect(await db.select().from(checkIns).where(eq(checkIns.customerId, m.id))).toHaveLength(1);
+    expect((await deskCheckIn(db, orgId, m.id, back)).result).toBe("checked_in");
+  });
+
+  it("keeps a frozen member out after an early renewal too", async () => {
+    const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expiring" && x.membership.daysToExpiry === 3)!;
+    await sellMembership(db, { orgId, customerId: m.id, planId: (await monthly()).id, paidPaise: 0, mode: "upi" }, NOW);
+    await freezeMembership(db, orgId, m.membership!.id, 5, NOW);
+    expect((await deskCheckIn(db, orgId, m.id, NOW)).result).toBe("frozen");
   });
 
   it("supports desk check-in", async () => {
@@ -120,7 +148,7 @@ describe("memberships, payments and dues", () => {
     await claimTrial(db, { trialToken: org.trialToken, name: "Rohit Kumar", phone: "+919000011111", consentService: true, consentMarketing: false }, NOW);
     const lead = (await listLeads(db, orgId)).find((l) => l.phone === "+919000011111")!;
     const plan = await monthly();
-    const total = addGst(plan.pricePaise, plan.gstBp).total;
+    const total = planPrice(org, plan).total;
     await expect(sellMembership(db, { orgId, customerId: lead.id, planId: plan.id, paidPaise: total + 1, mode: "cash" }, NOW)).rejects.toThrow();
     const r = await sellMembership(db, { orgId, customerId: lead.id, planId: plan.id, paidPaise: 100000, mode: "cash" }, NOW);
     expect(r.invoiceNo).toMatch(/^RV-2026-\d{6}$/);
@@ -130,23 +158,23 @@ describe("memberships, payments and dues", () => {
     expect(c.kind).toBe("member");
     expect(c.leadStage).toBe("converted");
 
-    const pay = await recordPayment(db, { orgId, membershipId: r.membership.id, amountPaise: total - 100000, mode: "upi" }, NOW);
+    const pay = await recordPayment(db, { orgId, customerId: lead.id, amountPaise: total - 100000, mode: "upi" }, NOW);
     expect(pay.duesPaise).toBe(0);
-    await expect(recordPayment(db, { orgId, membershipId: r.membership.id, amountPaise: 100, mode: "upi" }, NOW)).rejects.toThrow(/Nothing is due/);
+    await expect(recordPayment(db, { orgId, customerId: lead.id, amountPaise: 100, mode: "upi" }, NOW)).rejects.toThrow(/Nothing is due/);
   });
 
   it("renews early from the current end date (no lost days)", async () => {
     const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expiring" && x.membership.daysToExpiry === 3)!;
     const before = m.membership!.endAt;
     const plan = await monthly();
-    const r = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, paidPaise: addGst(plan.pricePaise, plan.gstBp).total, mode: "upi" }, NOW);
+    const r = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, paidPaise: planPrice(org, plan).total, mode: "upi" }, NOW);
     expect(r.isRenewal).toBe(true);
     expect(r.membership.startAt).toBe(before + DAY_MS);
     const after = (await listMembers(db, orgId, NOW)).find((x) => x.id === m.id)!;
     expect(after.membership!.status).toBe("active");
     expect(after.membership!.daysToExpiry).toBe(33);
     // The entrance check-in screen agrees with the member page.
-    const scan = await selfCheckIn(db, { checkinToken: org.checkinToken, phone: m.phone }, NOW);
+    const scan = await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: m.accessToken }, NOW);
     expect(scan).toMatchObject({ kind: "member", status: "active", daysToExpiry: 33 });
   });
 
@@ -166,6 +194,155 @@ describe("memberships, payments and dues", () => {
     const f = await freezeMembership(db, orgId, m.membership!.id, 10, NOW);
     expect(f.status).toBe("frozen");
     expect(f.endAt - m.membership!.endAt).toBe(10 * DAY_MS);
+  });
+});
+
+describe("GST", () => {
+  const quotes = async (at: number) => {
+    const plan = await monthly();
+    const [m, other] = (await listMembers(db, orgId, at)).filter((x) => x.membership?.planId === plan.id && x.membership.status === "expired");
+    const sale = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, paidPaise: 0, mode: "cash" }, at);
+    const page = await memberPage(db, other.accessToken, at);
+    await simulateMemberPayment(db, other.accessToken, plan.id, at);
+    const [renewal] = await db.select().from(payments).where(eq(payments.customerId, other.id)).orderBy(desc(payments.paidAt)).limit(1);
+    await db.update(memberships).set({ endAt: new Date(startOfDayIST(at) + 7 * DAY_MS) }).where(eq(memberships.id, sale.membership.id));
+    await memberSetConsent(db, m.accessToken, "service", true, at);
+    await runDailyAutomations(db, orgId, at);
+    const reminder = (await listOutbox(db, orgId, 500)).find((x) => x.template === "renewal_T-7" && x.to === m.phone)!;
+    return { sale: sale.membership.totalPaise, page: page.plans.find((p) => p.id === plan.id)!, renewal: renewal.amountPaise, reminder: reminder.body };
+  };
+
+  it("is not charged anywhere by a gym with no GSTIN", async () => {
+    await db.update(plans).set({ pricePaise: 100000, gstBp: 500 }).where(eq(plans.id, (await monthly()).id));
+    const q = await quotes(NOW);
+    expect(q).toMatchObject({ sale: 100000, renewal: 100000, page: { totalPaise: 100000, gstPaise: 0 } });
+    expect(q.page.upi).toContain("am=1000.00");
+    expect(q.reminder).toContain("₹1,000 ");
+  });
+
+  it("is charged at the plan's rate everywhere once the gym has a GSTIN", async () => {
+    await db.update(orgs).set({ gstin: "23ABCDE1234F1Z5" }).where(eq(orgs.id, orgId));
+    await db.update(plans).set({ pricePaise: 100000, gstBp: 500 }).where(eq(plans.id, (await monthly()).id));
+    const q = await quotes(NOW);
+    expect(q).toMatchObject({ sale: 105000, renewal: 105000, page: { totalPaise: 105000, gstPaise: 5000 } });
+    expect(q.page.upi).toContain("am=1050.00");
+    expect(q.reminder).toContain("₹1,050 ");
+  });
+
+  it("leaves the demo gym with round prices", async () => {
+    const m = (await listMembers(db, orgId, NOW))[0];
+    const page = await memberPage(db, m.accessToken, NOW);
+    expect(page.plans.map((p) => p.totalPaise)).toEqual([160000, 440000, 800000, 1400000]);
+  });
+});
+
+describe("dues over every membership", () => {
+  /** ₹500 due on an expired plan and ₹1,000 on the current one. */
+  async function memberWithTwoDues() {
+    const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expired" && x.duesPaise === 0)!;
+    const old = m.membership!;
+    await db.update(memberships).set({ paidPaise: old.totalPaise - 50000 }).where(eq(memberships.id, old.id));
+    const plan = await monthly();
+    const total = planPrice(org, plan).total;
+    const sale = await sellMembership(db, { orgId, customerId: m.id, planId: plan.id, paidPaise: total - 100000, mode: "cash" }, NOW);
+    return { id: m.id, phone: m.phone, accessToken: m.accessToken, old: old.id, current: sale.membership.id };
+  }
+  const dueOn = async (membershipId: string) => {
+    const [m] = await db.select().from(memberships).where(eq(memberships.id, membershipId));
+    return m.totalPaise - m.paidPaise;
+  };
+
+  it("shows one figure at the desk, on the member page and at check-in", async () => {
+    const m = await memberWithTwoDues();
+    expect((await listMembers(db, orgId, NOW)).find((x) => x.id === m.id)!.duesPaise).toBe(150000);
+    const page = await memberPage(db, m.accessToken, NOW);
+    expect(page.duesPaise).toBe(150000);
+    expect(page.duesUpi).toContain("am=1500.00");
+    expect(await deskCheckIn(db, orgId, m.id, NOW)).toMatchObject({ duesPaise: 150000 });
+  });
+
+  it("clears the oldest due first, one numbered payment row per membership", async () => {
+    const m = await memberWithTwoDues();
+    const before = (await db.select().from(payments).where(eq(payments.customerId, m.id))).length;
+    const r = await recordPayment(db, { orgId, customerId: m.id, amountPaise: 120000, mode: "upi", staffId: "stf_x" }, NOW + 1000);
+    expect(r.duesPaise).toBe(30000);
+    expect([await dueOn(m.old), await dueOn(m.current)]).toEqual([0, 30000]);
+    const rows = (await db.select().from(payments).where(eq(payments.customerId, m.id)).orderBy(payments.invoiceNo)).slice(before);
+    expect(rows.map((p) => [p.membershipId, p.amountPaise])).toEqual([[m.old, 50000], [m.current, 70000]]);
+    expect(rows.map((p) => p.invoiceNo)).toEqual(r.invoiceNos);
+    expect(new Set(r.invoiceNos).size).toBe(2);
+  });
+
+  it("refuses to take more than is owed, and records nothing", async () => {
+    const m = await memberWithTwoDues();
+    const before = await db.select().from(payments);
+    await expect(recordPayment(db, { orgId, customerId: m.id, amountPaise: 150001, mode: "upi" }, NOW)).rejects.toThrow(/no more than the dues/);
+    expect(await db.select().from(payments)).toHaveLength(before.length);
+    expect([await dueOn(m.old), await dueOn(m.current)]).toEqual([50000, 100000]);
+  });
+
+  it("does not let two payments at the same moment clear the same due twice", async () => {
+    const m = await memberWithTwoDues();
+    const pay = () => recordPayment(db, { orgId, customerId: m.id, amountPaise: 150000, mode: "upi" as const }, NOW);
+    const done = await Promise.allSettled([pay(), pay()]);
+    expect(done.filter((d) => d.status === "fulfilled")).toHaveLength(1);
+    expect([await dueOn(m.old), await dueOn(m.current)]).toEqual([0, 0]);
+  });
+
+  it("refuses another gym's member", async () => {
+    const other = await seedDemo(db, NOW);
+    const m = await memberWithTwoDues();
+    await expect(recordPayment(db, { orgId: other.orgId, customerId: m.id, amountPaise: 100, mode: "upi" }, NOW)).rejects.toThrow(/not found/);
+  });
+
+  it("counts expired members on the dashboard", async () => {
+    await memberWithTwoDues();
+    const lapsed = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expired" && x.duesPaise > 0)!;
+    expect(lapsed).toBeDefined();
+    const all = await db.select().from(memberships).where(eq(memberships.orgId, orgId));
+    expect((await ownerDashboard(db, orgId, NOW)).duesTotal).toBe(all.reduce((s, m) => s + m.totalPaise - m.paidPaise, 0));
+  });
+
+  it("reminds expired members, and quotes the whole balance", async () => {
+    const m = await memberWithTwoDues();
+    const lapsed = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.status === "expired" && x.duesPaise > 0)!;
+    for (const x of [m, lapsed]) await memberSetConsent(db, x.accessToken, "service", true, NOW);
+    await runDailyAutomations(db, orgId, NOW);
+    const dues = (await listOutbox(db, orgId, 500)).filter((x) => x.template === "dues");
+    expect(dues.find((x) => x.to === m.phone)!.body).toContain("₹1,500 ");
+    expect(dues.some((x) => x.to === lapsed.phone)).toBe(true);
+  });
+
+  it("clears everything from the member page's demo payment", async () => {
+    const m = await memberWithTwoDues();
+    await simulateMemberPayment(db, m.accessToken, null, NOW);
+    expect((await memberPage(db, m.accessToken, NOW)).duesPaise).toBe(0);
+  });
+});
+
+describe("the price in a renewal reminder", () => {
+  /** The T-7 message to one Monthly member who agreed to updates. */
+  async function reminder(change: (plan: typeof plans.$inferSelect) => Promise<unknown>) {
+    const plan = await monthly();
+    const m = (await listMembers(db, orgId, NOW)).find((x) => x.membership?.planId === plan.id && reminderStage(x.membership.daysToExpiry)?.stage === "T-7")!;
+    await memberSetConsent(db, m.accessToken, "service", true, NOW);
+    await change(plan);
+    await runDailyAutomations(db, orgId, NOW);
+    return (await listOutbox(db, orgId, 500)).find((x) => x.template === "renewal_T-7" && x.to === m.phone)!.body;
+  }
+
+  it("follows the member's own plan, not another plan with the same name", async () => {
+    const body = await reminder(async (plan) => {
+      await db.update(plans).set({ name: "Monthly 2027", pricePaise: 170000 }).where(eq(plans.id, plan.id));
+      await db.insert(plans).values({ ...plan, id: "pln_lookalike", durationDays: 1, pricePaise: 99900 });
+    });
+    expect(body).toContain("₹1,700 ");
+  });
+
+  it("is left out when the plan is no longer sold", async () => {
+    const body = await reminder((plan) => db.update(plans).set({ active: false }).where(eq(plans.id, plan.id)));
+    expect(body).not.toContain("₹");
+    expect(body).toContain("/m/");
   });
 });
 
@@ -305,6 +482,7 @@ describe("DPDP export and erase", () => {
     const data = await exportCustomer(db, orgId, m.id);
     expect(data!.customer.phone).toBe(m.phone);
     expect(data!.consents.length).toBeGreaterThan(0);
+    expect(JSON.stringify(data!.messages)).not.toContain('"status":"sent"');
     await eraseCustomer(db, orgId, m.id, NOW);
     const [c] = await db.select().from(customers).where(eq(customers.id, m.id));
     expect(c.name).toBe("Erased member");
@@ -334,7 +512,7 @@ describe("member page after early renewal", () => {
     expect(after.renewsTo).not.toBeNull();
     expect(after.membership!.daysToExpiry).toBe(33);
     // The entrance check-in screen agrees with the member page.
-    const scan = await selfCheckIn(db, { checkinToken: org.checkinToken, phone: m.phone }, NOW);
+    const scan = await selfCheckIn(db, { checkinToken: org.checkinToken, accessToken: m.accessToken }, NOW);
     expect(scan).toMatchObject({ kind: "member", status: "active", daysToExpiry: 33 });
   });
 });
